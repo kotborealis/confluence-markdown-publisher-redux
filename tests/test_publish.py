@@ -15,6 +15,7 @@ from obsidian_publish_confluence.publish import (
     page_id_from_url,
     parse_json_response,
     publish_markdown,
+    read_frontmatter_notify_watchers,
     read_frontmatter_page_url,
     update_page,
     upload_attachments,
@@ -46,6 +47,24 @@ class PublishTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfluenceApiError, "valid page ID"):
                 create_page(config, "title", "body", "123", "DOCS")
 
+    def test_create_page_notifies_watchers_by_default(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_post", return_value={"id": "456"}
+        ) as confluence_post:
+            create_page(config, "title", "body", "123", "DOCS")
+
+        self.assertEqual(confluence_post.call_args.args[1], "/content")
+
+    def test_create_page_can_disable_watcher_notifications(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_post", return_value={"id": "456"}
+        ) as confluence_post:
+            create_page(config, "title", "body", "123", "DOCS", notify_watchers=False)
+
+        self.assertEqual(confluence_post.call_args.args[1], "/content?notifyWatchers=false")
+
     def test_update_page_rejects_invalid_response_version(self) -> None:
         config = Config("https://confluence.example.com", "DOCS", "123")
         with patch(
@@ -53,6 +72,35 @@ class PublishTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ConfluenceApiError, "valid version"):
                 update_page(config, "123", "title", "body", 1)
+
+    def test_update_page_notifies_watchers_by_default(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_put",
+            return_value={"version": {"number": 2}},
+        ) as confluence_put:
+            update_page(config, "123", "title", "body", 1)
+
+        self.assertEqual(confluence_put.call_args.args[1], "/content/123")
+
+    def test_update_page_can_disable_watcher_notifications(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_put",
+            return_value={"version": {"number": 2}},
+        ) as confluence_put:
+            update_page(config, "123", "title", "body", 1, notify_watchers=False)
+
+        self.assertEqual(confluence_put.call_args.args[1], "/content/123?notifyWatchers=false")
+
+    def test_frontmatter_notify_watchers_defaults_to_true_and_reads_false(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("---\ntitle: test\n---\n# hi\n", encoding="utf-8")
+            self.assertTrue(read_frontmatter_notify_watchers(str(note)))
+
+            note.write_text("---\nnotify_watchers: false\n---\n# hi\n", encoding="utf-8")
+            self.assertFalse(read_frontmatter_notify_watchers(str(note)))
 
     def test_frontmatter_page_url_key_must_be_valid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,6 +203,7 @@ class PublishTests(unittest.TestCase):
             self.assertTrue(result.endswith("/pages/999"))
             update_page.assert_called_once()
             self.assertEqual(update_page.call_args.args[2], "Existing Confluence title")
+            self.assertTrue(update_page.call_args.args[5])
             self.assertIn("confluence_url:", note.read_text(encoding="utf-8"))
 
     def test_cli_page_url_is_saved_to_frontmatter(self) -> None:
@@ -200,16 +249,51 @@ class PublishTests(unittest.TestCase):
 
             with (
                 patch("obsidian_publish_confluence.publish.check_prereqs"),
-                patch("obsidian_publish_confluence.publish.create_page", return_value="321"),
+                patch(
+                    "obsidian_publish_confluence.publish.create_page", return_value="321"
+                ) as create_page,
                 patch("obsidian_publish_confluence.publish.upload_attachments"),
             ):
                 result = publish_markdown(config, str(note))
 
             self.assertTrue(result.endswith("/pages/321"))
+            self.assertTrue(create_page.call_args.args[5])
             self.assertIn(
                 'confluence_url: "https://confluence.example.com/spaces/DOCS/pages/321"',
                 note.read_text(encoding="utf-8"),
             )
+
+    def test_frontmatter_false_is_carried_to_create_and_update(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("---\nnotify_watchers: false\n---\n# hi\n", encoding="utf-8")
+            with (
+                patch("obsidian_publish_confluence.publish.check_prereqs"),
+                patch(
+                    "obsidian_publish_confluence.publish.create_page", return_value="321"
+                ) as create,
+                patch("obsidian_publish_confluence.publish.upload_attachments"),
+            ):
+                publish_markdown(config, str(note))
+            self.assertFalse(create.call_args.args[5])
+
+            note.write_text(
+                "---\nnotify_watchers: false\n"
+                'confluence_url: "https://confluence.example.com/pages/999"\n---\n# hi\n',
+                encoding="utf-8",
+            )
+            with (
+                patch("obsidian_publish_confluence.publish.check_prereqs"),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_details",
+                    return_value=(2, "title"),
+                ),
+                patch("obsidian_publish_confluence.publish.update_page", return_value=3) as update,
+                patch("obsidian_publish_confluence.publish.upload_attachments"),
+            ):
+                publish_markdown(config, str(note))
+            self.assertFalse(update.call_args.args[5])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12 - 2026-11-02
+
+- Add per-note `notify_watchers` frontmatter support to suppress watcher notifications.
+
 ## 0.1.11 - 2026-09-22
 
 - Fail safely when a Confluence page lookup or attachment upload returns an unexpected error.

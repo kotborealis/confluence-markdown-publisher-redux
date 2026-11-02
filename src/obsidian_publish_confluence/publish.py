@@ -218,13 +218,20 @@ def delete_attachment_by_name(config: Config, page_id: str, name: str) -> bool:
     return True
 
 
-def create_page(config: Config, title: str, body: str, parent_id: str, space_key: str) -> str:
+def create_page(
+    config: Config,
+    title: str,
+    body: str,
+    parent_id: str,
+    space_key: str,
+    notify_watchers: bool = True,
+) -> str:
     parent_id_value = numeric_id(parent_id)
     if parent_id_value is None:
         raise ConfluenceApiError(f"Invalid parent page ID: {parent_id}")
     response = confluence_post(
         config,
-        "/content",
+        "/content?notifyWatchers=false" if not notify_watchers else "/content",
         {
             "type": "page",
             "title": title,
@@ -239,10 +246,19 @@ def create_page(config: Config, title: str, body: str, parent_id: str, space_key
     return page_id
 
 
-def update_page(config: Config, page_id: str, title: str, body: str, prev_version: int) -> int:
+def update_page(
+    config: Config,
+    page_id: str,
+    title: str,
+    body: str,
+    prev_version: int,
+    notify_watchers: bool = True,
+) -> int:
     response = confluence_put(
         config,
-        f"/content/{page_id}",
+        f"/content/{page_id}?notifyWatchers=false"
+        if not notify_watchers
+        else f"/content/{page_id}",
         {
             "id": page_id,
             "type": "page",
@@ -361,6 +377,19 @@ def read_frontmatter_page_url(md_path: str) -> str | None:
     return None
 
 
+def read_frontmatter_notify_watchers(md_path: str) -> bool:
+    text = Path(md_path).read_text(encoding="utf-8")
+    match = FRONTMATTER_RE.match(text)
+    if not match:
+        return True
+    for line in match.group("body").splitlines():
+        value_match = re.fullmatch(r"\s*notify_watchers\s*:\s*(.*?)\s*", line)
+        if value_match:
+            value = value_match.group(1).split("#", 1)[0].strip().strip("'\"").lower()
+            return value != "false"
+    return True
+
+
 def save_frontmatter_page_url(md_path: str, page_url: str) -> None:
     text = Path(md_path).read_text(encoding="utf-8")
     page_url_line = f'confluence_url: "{page_url}"'
@@ -411,6 +440,7 @@ def publish_markdown(
         die("Conversion produced empty body")
 
     page_url = page_url or read_frontmatter_page_url(abs_md)
+    notify_watchers = read_frontmatter_notify_watchers(abs_md)
     page_id = page_id_from_url(page_url) if page_url else None
     if dry_run:
         action = "update" if page_id else "create"
@@ -432,7 +462,9 @@ def publish_markdown(
             page_url = None
         else:
             info(f"Current version: {prev_version}")
-            new_version = update_page(config, page_id, existing_title, html_body, prev_version)
+            new_version = update_page(
+                config, page_id, existing_title, html_body, prev_version, notify_watchers
+            )
             info(f"Updated to version: {new_version}")
             upload_attachments(config, page_id, attachments)
             page_url = make_page_url(config, page_id)
@@ -441,7 +473,12 @@ def publish_markdown(
     if not page_id:
         info(f"Creating new page under parent {config.parent_id}...")
         page_id = create_page(
-            config, resolved_title, html_body, config.parent_id or "", config.space or ""
+            config,
+            resolved_title,
+            html_body,
+            config.parent_id or "",
+            config.space or "",
+            notify_watchers,
         )
         info(f"Created page ID: {page_id}")
         upload_attachments(config, page_id, attachments)

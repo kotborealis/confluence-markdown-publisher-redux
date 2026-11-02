@@ -17,10 +17,10 @@ from obsidian_publish_confluence.convert import (
 
 class ConvertTests(unittest.TestCase):
     def test_fuse_path_is_detected_from_mountinfo(self) -> None:
-        mountinfo = "42 1 0:1 / /home/evgeny/writing rw - fuse.rclone writing: rw\n"
+        mountinfo = "42 1 0:1 / /home/example/writing rw - fuse.rclone writing: rw\n"
 
-        self.assertTrue(is_fuse_path(Path("/home/evgeny/writing/note.md"), mountinfo))
-        self.assertFalse(is_fuse_path(Path("/home/evgeny/notes/note.md"), mountinfo))
+        self.assertTrue(is_fuse_path(Path("/home/example/writing/note.md"), mountinfo))
+        self.assertFalse(is_fuse_path(Path("/home/example/notes/note.md"), mountinfo))
 
     def test_fuse_path_is_synced_before_conversion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

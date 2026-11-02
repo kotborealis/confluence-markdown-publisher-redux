@@ -66,6 +66,14 @@ obsidian-publish-confluence note.md --dry-run
 
 The Confluence page URL is stored in the note frontmatter as `confluence_url`. An explicit `--page-url` takes precedence and is saved to the note after a successful publish.
 
+Watcher notifications are enabled by default. To suppress them for a specific note, set `notify_watchers: false` in its YAML frontmatter:
+
+```yaml
+---
+notify_watchers: false
+---
+```
+
 ## Kerberos
 
 The CLI expects a valid Kerberos ticket:
