@@ -50,6 +50,19 @@ class ConvertTests(unittest.TestCase):
             self.assertIn("providesServices:", result["body"])
             self.assertNotIn("<pre", result["body"])
 
+    def test_table_of_contents_fence_becomes_native_macro(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("```table-of-contents\n```\n", encoding="utf-8")
+
+            result: ConvertResult = collect_attachments(str(note), None)
+
+            self.assertIn(
+                '<ac:structured-macro ac:name="toc" ac:schema-version="1" />',
+                result["body"],
+            )
+            self.assertNotIn('ac:name="code"', result["body"])
+
     def test_code_cdata_terminator_is_escaped(self) -> None:
         result = convert_code_blocks("<pre><code>before]]>after</code></pre>")
 

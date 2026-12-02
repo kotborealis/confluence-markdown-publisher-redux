@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14 - 2026-12-02
+
+- Convert `table-of-contents` fenced blocks to the native Confluence TOC macro.
+
 ## 0.1.13 - 2026-12-02
 
 - Preserve inline comment anchors when updating existing Confluence pages.

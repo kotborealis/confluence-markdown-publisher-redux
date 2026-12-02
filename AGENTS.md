@@ -44,6 +44,7 @@ Main entrypoints:
 - Numeric Obsidian image suffixes are mapped to Confluence image widths.
 - Non-image wiki links stay as text.
 - `plantuml` / `puml` fenced blocks are converted directly to the native Confluence `plantuml` macro.
+- `table-of-contents` fenced blocks are converted directly to the native Confluence TOC macro.
 - Attachment names are automatically namespaced as `opc-<hash>-<basename>` to avoid collisions.
 
 ## Environment variables

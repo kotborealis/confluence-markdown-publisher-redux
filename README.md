@@ -19,6 +19,7 @@ Versioning is derived from Git tags for releases.
 - Convert Markdown checkbox lists into Confluence tasks, including nested unordered and ordered lists.
 - Convert fenced code blocks to Confluence code macros.
 - Convert PlantUML blocks to the native Confluence `plantuml` macro.
+- Convert `table-of-contents` fenced blocks to the native Confluence TOC macro.
 - Support `--dry-run` to inspect conversion and publish actions without changing Confluence.
 
 ## Requirements
@@ -87,6 +88,15 @@ kinit YOUR_LOGIN@REALM.EXAMPLE
 PlantUML fenced blocks are converted to the native Confluence `plantuml` macro.
 
 This requires a Confluence instance with a compatible `plantuml` macro installed.
+
+## Table of contents
+
+A `table-of-contents` fenced block is converted to the native Confluence TOC macro:
+
+````markdown
+```table-of-contents
+```
+````
 
 ## Release versioning
 

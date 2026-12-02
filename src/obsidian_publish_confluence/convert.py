@@ -744,6 +744,25 @@ def restore_plantuml_macros(html: str, replacements: dict[str, str]) -> str:
     return html
 
 
+def extract_table_of_contents_macros(text: str) -> tuple[str, dict[str, str]]:
+    replacements: dict[str, str] = {}
+
+    def replace(_match: re.Match[str]) -> str:
+        token = f"TABLEOFCONTENTSMACRO{len(replacements)}TOKEN"
+        replacements[token] = '<ac:structured-macro ac:name="toc" ac:schema-version="1" />'
+        return f"\n\n{token}\n\n"
+
+    pattern = re.compile(r"```table-of-contents\s*\n.*?```", re.DOTALL | re.IGNORECASE)
+    return pattern.sub(replace, text), replacements
+
+
+def restore_table_of_contents_macros(html: str, replacements: dict[str, str]) -> str:
+    for token, macro in replacements.items():
+        html = html.replace(f"<p>{token}</p>", macro)
+        html = html.replace(token, macro)
+    return html
+
+
 def escape_xml(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -1043,11 +1062,13 @@ def collect_attachments(md_path: str, plantuml_server: str | None = None) -> Con
     text = convert_obsidian_canvas_embeds(text, md_path, base_dir, vault_root, image_refs)
 
     text, plantuml_replacements = extract_plantuml_macros(text)
+    text, table_of_contents_replacements = extract_table_of_contents_macros(text)
 
     html = render_markdown(text)
     html = fix_xhtml(html)
     html = convert_task_lists(html)
     html = restore_plantuml_macros(html, plantuml_replacements)
+    html = restore_table_of_contents_macros(html, table_of_contents_replacements)
     html = convert_code_blocks(html)
 
     image_attachments = collect_local_image_attachments(
