@@ -14,6 +14,7 @@ Main entrypoints:
 
 - Use Python 3.10+.
 - Install locally with `pipx install --force .` or `python -m pip install -e .`.
+- After every code change, reinstall the local CLI with `pipx install --force .` before finishing so the locally installed `obsidian-publish-confluence` command runs the updated code. Verify the installed command when practical.
 - Build with `python -m build`.
 - Run tests with `PYTHONPATH=src python -m unittest discover -s tests`.
 - Run lint with `ruff check .`.

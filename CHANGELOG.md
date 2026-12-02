@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13 - 2026-12-02
+
+- Preserve inline comment anchors when updating existing Confluence pages.
+- Keep comments on nearby text when the original anchor text no longer matches.
+
 ## 0.1.12 - 2026-11-02
 
 - Add per-note `notify_watchers` frontmatter support to suppress watcher notifications.

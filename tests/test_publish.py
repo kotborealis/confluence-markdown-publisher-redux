@@ -14,6 +14,7 @@ from obsidian_publish_confluence.publish import (
     create_page,
     page_id_from_url,
     parse_json_response,
+    preserve_inline_comment_markers,
     publish_markdown,
     read_frontmatter_notify_watchers,
     read_frontmatter_page_url,
@@ -92,6 +93,69 @@ class PublishTests(unittest.TestCase):
             update_page(config, "123", "title", "body", 1, notify_watchers=False)
 
         self.assertEqual(confluence_put.call_args.args[1], "/content/123?notifyWatchers=false")
+
+    def test_inline_comment_marker_matches_exact_text(self) -> None:
+        existing = (
+            '<p><ac:inline-comment-marker ac:ref="uuid">Zero-Packager и точки '
+            "расширения</ac:inline-comment-marker></p>"
+        )
+        self.assertEqual(
+            preserve_inline_comment_markers(existing, "<p>Zero-Packager и точки расширения</p>"),
+            '<p><ac:inline-comment-marker ac:ref="uuid">Zero-Packager и точки '
+            "расширения</ac:inline-comment-marker></p>",
+        )
+
+    def test_inline_comment_marker_compares_entities_semantically(self) -> None:
+        existing = (
+            '<p><ac:inline-comment-marker ac:ref="uuid">A &amp; B</ac:inline-comment-marker></p>'
+        )
+        self.assertEqual(
+            preserve_inline_comment_markers(existing, "<p>A &amp; B</p>"),
+            '<p><ac:inline-comment-marker ac:ref="uuid">A &amp; B</ac:inline-comment-marker></p>',
+        )
+
+    def test_inline_comment_marker_is_not_guessed_when_ambiguous_or_missing(self) -> None:
+        existing = '<p><ac:inline-comment-marker ac:ref="uuid">same</ac:inline-comment-marker></p>'
+        ambiguous = "<p>same</p><p>same</p>"
+        missing = "<p>changed</p>"
+        with patch("obsidian_publish_confluence.publish.info") as info:
+            preserved_ambiguous = preserve_inline_comment_markers(existing, ambiguous)
+            self.assertEqual(preserved_ambiguous.count('ac:ref="uuid"'), 1)
+            self.assertTrue(
+                any("reattached to nearby text" in call.args[0] for call in info.call_args_list)
+            )
+
+            preserved_missing = preserve_inline_comment_markers(existing, missing)
+            self.assertIn(
+                '<ac:inline-comment-marker ac:ref="uuid">changed</ac:inline-comment-marker>',
+                preserved_missing,
+            )
+            self.assertEqual(
+                preserved_missing,
+                '<p><ac:inline-comment-marker ac:ref="uuid">changed</ac:inline-comment-marker></p>',
+            )
+            self.assertTrue(
+                any("reattached to nearby text" in call.args[0] for call in info.call_args_list)
+            )
+
+    def test_inline_comment_marker_without_surviving_text_keeps_original_anchor_text(self) -> None:
+        existing = '<p><ac:inline-comment-marker ac:ref="uuid">gone</ac:inline-comment-marker></p>'
+        with patch("obsidian_publish_confluence.publish.info") as info:
+            result = preserve_inline_comment_markers(existing, "<p></p>")
+        self.assertIn(
+            '<p><ac:inline-comment-marker ac:ref="uuid">gone</ac:inline-comment-marker></p>', result
+        )
+        self.assertEqual(
+            result,
+            '<p></p><p><ac:inline-comment-marker ac:ref="uuid">gone</ac:inline-comment-marker></p>',
+        )
+        self.assertTrue(any("fallback paragraph" in call.args[0] for call in info.call_args_list))
+
+    def test_malformed_existing_marker_with_ref_is_still_preserved(self) -> None:
+        result = preserve_inline_comment_markers(
+            '<p><ac:inline-comment-marker ac:ref="uuid">hello</p>', "<p>hello</p>"
+        )
+        self.assertIn('ac:ref="uuid"', result)
 
     def test_frontmatter_notify_watchers_defaults_to_true_and_reads_false(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,6 +258,10 @@ class PublishTests(unittest.TestCase):
                     return_value=(2, "Existing Confluence title"),
                 ),
                 patch(
+                    "obsidian_publish_confluence.publish.fetch_page_storage_body",
+                    return_value="<p>hi</p>",
+                ),
+                patch(
                     "obsidian_publish_confluence.publish.update_page", return_value=3
                 ) as update_page,
                 patch("obsidian_publish_confluence.publish.upload_attachments"),
@@ -205,6 +273,82 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(update_page.call_args.args[2], "Existing Confluence title")
             self.assertTrue(update_page.call_args.args[5])
             self.assertIn("confluence_url:", note.read_text(encoding="utf-8"))
+
+    def test_update_payload_contains_reanchored_inline_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text(
+                '---\nconfluence_url: "https://confluence.example.com/pages/999"\n---\n# hi\n',
+                encoding="utf-8",
+            )
+            config = Config("https://confluence.example.com", "DOCS", "123")
+            with (
+                patch("obsidian_publish_confluence.publish.check_prereqs"),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_details",
+                    return_value=(2, "Existing"),
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_storage_body",
+                    return_value=(
+                        '<p><ac:inline-comment-marker ac:ref="uuid">hello'
+                        "</ac:inline-comment-marker></p>"
+                    ),
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.collect_attachments",
+                    return_value={"body": "<p>hello</p>", "attachments": []},
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.confluence_put",
+                    return_value={"version": {"number": 3}},
+                ) as confluence_put,
+                patch("obsidian_publish_confluence.publish.upload_attachments"),
+            ):
+                publish_markdown(config, str(note))
+
+            payload = confluence_put.call_args.args[2]
+            self.assertEqual(
+                payload["body"]["storage"]["value"],
+                '<p><ac:inline-comment-marker ac:ref="uuid">hello</ac:inline-comment-marker></p>',
+            )
+
+    def test_update_uses_nearby_fallback_when_comment_cannot_be_reanchored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text(
+                '---\nconfluence_url: "https://confluence.example.com/pages/999"\n---\n# changed\n',
+                encoding="utf-8",
+            )
+            config = Config("https://confluence.example.com", "DOCS", "123")
+            with (
+                patch("obsidian_publish_confluence.publish.check_prereqs"),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_details",
+                    return_value=(2, "Existing"),
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_storage_body",
+                    return_value=(
+                        '<p><ac:inline-comment-marker ac:ref="uuid">old text'
+                        "</ac:inline-comment-marker></p>"
+                    ),
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.collect_attachments",
+                    return_value={"body": "<p>new text survives</p>", "attachments": []},
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.confluence_put",
+                    return_value={"version": {"number": 3}},
+                ) as confluence_put,
+            ):
+                publish_markdown(config, str(note))
+
+            payload = confluence_put.call_args.args[2]
+            updated_body = payload["body"]["storage"]["value"]
+            self.assertIn('ac:ref="uuid"', updated_body)
+            self.assertIn("<ac:inline-comment-marker", updated_body)
 
     def test_cli_page_url_is_saved_to_frontmatter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -221,6 +365,10 @@ class PublishTests(unittest.TestCase):
                 patch(
                     "obsidian_publish_confluence.publish.fetch_page_details",
                     return_value=(2, "Existing Confluence title"),
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_storage_body",
+                    return_value="<p>hi</p>",
                 ),
                 patch("obsidian_publish_confluence.publish.update_page", return_value=3),
                 patch("obsidian_publish_confluence.publish.upload_attachments"),
@@ -288,6 +436,10 @@ class PublishTests(unittest.TestCase):
                 patch(
                     "obsidian_publish_confluence.publish.fetch_page_details",
                     return_value=(2, "title"),
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_storage_body",
+                    return_value="<p>hi</p>",
                 ),
                 patch("obsidian_publish_confluence.publish.update_page", return_value=3) as update,
                 patch("obsidian_publish_confluence.publish.upload_attachments"),

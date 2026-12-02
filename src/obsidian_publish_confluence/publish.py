@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import urllib.parse
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,6 +19,17 @@ from .convert import AttachmentJson, ConvertResult, collect_attachments
 ENV_PREFIX = "OBSIDIAN_PUBLISH_CONFLUENCE"
 FRONTMATTER_RE = re.compile(r"\A(?:\ufeff)?---[ \t]*\n(?P<body>.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
 CONFLUENCE_URL_RE = re.compile(r"/pages/(\d+)(?:/|$)")
+INLINE_COMMENT_RE = re.compile(
+    r"<ac:inline-comment-marker\b(?P<attrs>[^>]*)>(?P<body>.*?)"
+    r"</ac:inline-comment-marker\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+INLINE_COMMENT_OPEN_RE = re.compile(
+    r"<ac:inline-comment-marker\b(?P<attrs>[^>]*)>",
+    re.IGNORECASE,
+)
+INLINE_COMMENT_CLOSE_RE = re.compile(r"</ac:inline-comment-marker\s*>", re.IGNORECASE)
+INLINE_COMMENT_REF_RE = re.compile(r"\bac:ref\s*=\s*(['\"])(.*?)\1", re.DOTALL)
 
 JsonDict = dict[str, Any]
 
@@ -192,6 +205,186 @@ def fetch_page_details(config: Config, page_id: str) -> tuple[int, str]:
     if not isinstance(title, str) or not title:
         die(f"Confluence API response for page {page_id} does not include title info")
     return int(version_number), cast(str, title)
+
+
+def fetch_page_storage_body(config: Config, page_id: str) -> str:
+    response = confluence_get(config, f"/content/{page_id}?expand=body.storage")
+    body = response.get("body")
+    storage = body.get("storage") if isinstance(body, dict) else None
+    value = storage.get("value") if isinstance(storage, dict) else None
+    if not isinstance(value, str):
+        raise ConfluenceApiError(
+            f"Confluence API response for page {page_id} does not include storage body"
+        )
+    return value
+
+
+def _html_text_runs(value: str) -> list[tuple[str, list[tuple[int, int]]]]:
+    """Return decoded text-node runs and raw-source offsets for each character."""
+    line_starts = [0]
+    line_starts.extend(index + 1 for index, char in enumerate(value) if char == "\n")
+    runs: list[tuple[str, list[tuple[int, int]]]] = []
+    current: list[str] = []
+    offsets: list[tuple[int, int]] = []
+
+    def source_offset(position: tuple[int, int]) -> int:
+        line, column = position
+        return line_starts[line - 1] + column
+
+    class TextParser(HTMLParser):
+        def flush(self) -> None:
+            if current:
+                runs.append(("".join(current), offsets.copy()))
+                current.clear()
+                offsets.clear()
+
+        def handle_data(self, data: str) -> None:
+            start = source_offset(self.getpos())
+            current.extend(data)
+            offsets.extend((start + index, start + index + 1) for index in range(len(data)))
+
+        def handle_entityref(self, name: str) -> None:
+            self._entity(f"&{name};")
+
+        def handle_charref(self, name: str) -> None:
+            self._entity(f"&#{name};")
+
+        def _entity(self, token: str) -> None:
+            start = source_offset(self.getpos())
+            semantic = html.unescape(token)
+            current.extend(semantic)
+            offsets.extend((start, start + len(token)) for _ in semantic)
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            self.flush()
+
+        def handle_endtag(self, tag: str) -> None:
+            self.flush()
+
+        def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            self.flush()
+
+        def handle_comment(self, data: str) -> None:
+            self.flush()
+
+        def handle_decl(self, decl: str) -> None:
+            self.flush()
+
+        def unknown_decl(self, data: str) -> None:
+            self.flush()
+
+        def close(self) -> None:
+            super().close()
+            self.flush()
+
+    parser = TextParser(convert_charrefs=False)
+    parser.feed(value)
+    parser.close()
+    return runs
+
+
+def preserve_inline_comment_markers(existing_body: str, new_body: str) -> str:
+    """Preserve inline comments by exact text match or a nearby conservative anchor."""
+    comments: list[tuple[str, str, int]] = []
+    openings = list(INLINE_COMMENT_OPEN_RE.finditer(existing_body))
+    for index, marker in enumerate(openings):
+        ref_match = INLINE_COMMENT_REF_RE.search(marker.group("attrs"))
+        if not ref_match:
+            raise ConfluenceApiError(
+                "Cannot preserve inline comments: an existing marker has no valid ac:ref"
+            )
+        next_open = openings[index + 1].start() if index + 1 < len(openings) else len(existing_body)
+        closing = INLINE_COMMENT_CLOSE_RE.search(existing_body, marker.end(), next_open)
+        body_end = closing.start() if closing else next_open
+        marker_text = html.unescape(re.sub(r"<[^>]*>", "", existing_body[marker.end() : body_end]))
+        comments.append((ref_match.group(2), marker_text, marker.start()))
+
+    insertions: list[tuple[int, int, str, str | None]] = []
+    fallback_count = 0
+    text_runs = _html_text_runs(new_body)
+    for ref, target, original_position in comments:
+        matches: list[tuple[int, int]] = []
+        if target:
+            for decoded, offsets in text_runs:
+                start = 0
+                while (found := decoded.find(target, start)) >= 0:
+                    end = found + len(target)
+                    if found < len(offsets) and end <= len(offsets):
+                        matches.append((offsets[found][0], offsets[end - 1][1]))
+                    start = found + 1
+        if len(matches) == 1:
+            start, end = matches[0]
+            insertions.append((start, end, ref, None))
+            continue
+
+        # If exact re-anchoring is impossible, use the nearest surviving word
+        # to the marker's approximate document position. Never span markup nodes.
+        original_ratio = original_position / max(len(existing_body), 1)
+        desired_position = original_ratio * len(new_body)
+        nearby: list[tuple[float, int, int]] = []
+        for decoded, offsets in text_runs:
+            for word in re.finditer(r"\S+", decoded):
+                start = offsets[word.start()][0]
+                end = offsets[word.end() - 1][1]
+                midpoint = (start + end) / 2
+                nearby.append((abs(midpoint - desired_position), start, end))
+        if nearby:
+            _, start, end = min(nearby)
+            fallback_text = html.unescape(new_body[start:end])
+            fallback_count += 1
+            info(
+                f"Warning: inline comment {ref} could not be matched exactly; "
+                f"reattached to nearby text {fallback_text!r}."
+            )
+            insertions.append((start, end, ref, None))
+        else:
+            if target:
+                start = end = len(new_body)
+                fallback_count += 1
+                info(
+                    f"Warning: inline comment {ref} has no surviving text; "
+                    "preserved its original marked text in a fallback paragraph."
+                )
+                insertions.append((start, end, ref, target))
+            else:
+                start = end = len(new_body)
+                fallback_count += 1
+                info(
+                    f"Warning: inline comment {ref} has no surviving text or anchor text; "
+                    "preserved its ref in an empty fallback marker."
+                )
+                insertions.append((start, end, ref, None))
+
+    # Merge overlapping anchors before insertion so multiple threads never
+    # corrupt one another's markup.
+    ranges: list[tuple[int, int, list[tuple[str, str | None]]]] = []
+    for start, end, ref, fallback_text in sorted(
+        insertions, key=lambda item: (item[0], item[1], item[2])
+    ):
+        if ranges and (
+            start < ranges[-1][1]
+            or (start == ranges[-1][0] and end == ranges[-1][1] and start < end)
+        ):
+            old_start, old_end, refs = ranges[-1]
+            ranges[-1] = (old_start, max(old_end, end), [*refs, (ref, fallback_text)])
+        else:
+            ranges.append((start, end, [(ref, fallback_text)]))
+
+    for start, end, refs in reversed(ranges):
+        segment = new_body[start:end]
+        fallback_text = next((text for _, text in refs if text is not None), None)
+        wrapped = html.escape(fallback_text) if fallback_text is not None else segment
+        for ref, _ in refs:
+            wrapped = (
+                f'<ac:inline-comment-marker ac:ref="{html.escape(ref, quote=True)}">'
+                f"{wrapped}</ac:inline-comment-marker>"
+            )
+        if start == end and fallback_text is not None:
+            wrapped = f"<p>{wrapped}</p>"
+        new_body = new_body[:start] + wrapped + new_body[end:]
+    if fallback_count:
+        info(f"Preserved {fallback_count} inline comment marker(s) using fallback anchors.")
+    return new_body
 
 
 def find_attachment_id_by_name(config: Config, page_id: str, name: str) -> str | None:
@@ -462,6 +655,8 @@ def publish_markdown(
             page_url = None
         else:
             info(f"Current version: {prev_version}")
+            existing_body = fetch_page_storage_body(config, page_id)
+            html_body = preserve_inline_comment_markers(existing_body, html_body)
             new_version = update_page(
                 config, page_id, existing_title, html_body, prev_version, notify_watchers
             )
