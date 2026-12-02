@@ -1,0 +1,1 @@
+{"nodes":[{"id":"a","type":"text","text":"Canvas start","x":0,"y":0,"width":120,"height":60},{"id":"b","type":"text","text":"Canvas end","x":220,"y":0,"width":120,"height":60}],"edges":[{"fromNode":"a","fromSide":"right","toNode":"b","toSide":"left","label":"next"}]}

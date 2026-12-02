@@ -16,7 +16,7 @@ Main entrypoints:
 - Install locally with `pipx install --force .` or `python -m pip install -e .`.
 - After every code change, reinstall the local CLI with `pipx install --force .` before finishing so the locally installed `obsidian-publish-confluence` command runs the updated code. Verify the installed command when practical.
 - Build with `python -m build`.
-- Run tests with `PYTHONPATH=src python -m unittest discover -s tests`.
+- Run tests and report project-level coverage, including CLI subprocesses, with `PYTHONPATH=src coverage run -m unittest discover -s tests`, `coverage combine`, and `coverage report --show-missing`.
 - Run lint with `ruff check .`.
 - Run format check with `ruff format --check .`.
 - Run type checks with `ty check --python .venv` or `ty check --python <your-venv>`.

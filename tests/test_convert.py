@@ -125,6 +125,26 @@ class ConvertTests(unittest.TestCase):
             self.assertEqual(result["body"].count("<ac:task>"), 0)
             self.assertIn("* [ ] not a task", result["body"])
 
+    def test_mixed_task_and_regular_list_items_keep_both_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("* [ ] todo\n* regular item\n", encoding="utf-8")
+
+            result = collect_attachments(str(note), None)
+
+            self.assertIn("<ac:task-body>todo</ac:task-body>", result["body"])
+            self.assertIn("<li>regular item</li>", result["body"])
+            self.assertEqual(result["body"].count("<ac:task>"), 1)
+
+    def test_inline_code_is_preserved_in_converted_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("Run `tool --flag` before continuing.\n", encoding="utf-8")
+
+            result = collect_attachments(str(note), None)
+
+            self.assertIn("<code>tool --flag</code>", result["body"])
+
     def test_frontmatter_is_not_published(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             note = Path(tmp) / "note.md"
@@ -162,6 +182,27 @@ class ConvertTests(unittest.TestCase):
             result: ConvertResult = collect_attachments(str(note), None)
 
             self.assertIn("![[some-note]]", result["body"])
+            self.assertEqual(result["attachments"], [])
+
+    def test_unresolved_image_embed_does_not_create_attachment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("![[missing.png|not-a-width]]\n", encoding="utf-8")
+
+            result = collect_attachments(str(note), None)
+
+            self.assertEqual(result["attachments"], [])
+            self.assertIn("<img", result["body"])
+            self.assertNotIn("ac:width=", result["body"])
+
+    def test_external_markdown_image_is_preserved_without_fetching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("![remote](https://example.com/image.png)\n", encoding="utf-8")
+
+            result = collect_attachments(str(note), None)
+
+            self.assertIn('src="https://example.com/image.png"', result["body"])
             self.assertEqual(result["attachments"], [])
 
     def test_plantuml_block_becomes_confluence_macro_without_attachment(self) -> None:
@@ -306,6 +347,25 @@ class ConvertTests(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, "Canvas file not found"):
                 collect_attachments(str(note), None)
 
+    def test_invalid_canvas_json_fails_with_source_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            canvas = Path(tmp) / "broken.canvas"
+            canvas.write_text("{not valid json", encoding="utf-8")
+            note.write_text("![[broken.canvas]]\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "Invalid canvas JSON.*broken.canvas"):
+                collect_attachments(str(note), None)
+
+    def test_canvas_with_invalid_shape_fails_clearly(self) -> None:
+        for invalid_canvas, message in (
+            ([], "expected a JSON object with a nodes list"),
+            ({"nodes": [], "edges": {}}, "expected edges to be a list"),
+        ):
+            with self.subTest(invalid_canvas=invalid_canvas):
+                with self.assertRaisesRegex(ValueError, message):
+                    render_canvas_svg(invalid_canvas)
+
     def test_canvas_group_label_is_above_nodes_at_group_top(self) -> None:
         svg = render_canvas_svg(
             {
@@ -444,6 +504,37 @@ class ConvertTests(unittest.TestCase):
         self.assertIn('href="https://foo.bar"', svg)
         self.assertIn(">abc</tspan></a>", svg)
         self.assertNotIn("[abc](https://foo.bar)", svg)
+
+    def test_canvas_file_and_link_labels_render_as_node_text(self) -> None:
+        svg = render_canvas_svg(
+            {
+                "nodes": [
+                    {
+                        "id": "file",
+                        "type": "file",
+                        "file": "folder/report.md",
+                        "x": 0,
+                        "y": 0,
+                        "width": 180,
+                        "height": 50,
+                    },
+                    {
+                        "id": "link",
+                        "type": "link",
+                        "url": "https://example.com",
+                        "x": 220,
+                        "y": 0,
+                        "width": 220,
+                        "height": 50,
+                    },
+                ],
+                "edges": [],
+            }
+        ).decode("utf-8")
+
+        self.assertIn(">report.md</text>", svg)
+        self.assertIn('href="https://example.com"', svg)
+        self.assertIn(">https://example.com</tspan></a>", svg)
 
     def test_canvas_renders_rich_markdown(self) -> None:
         svg = render_canvas_svg(

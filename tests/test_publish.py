@@ -11,19 +11,170 @@ from obsidian_publish_confluence.publish import (
     Config,
     ConfluenceApiError,
     PageNotFoundError,
+    check_kerberos,
+    check_prereqs,
     create_page,
+    fetch_page_details,
+    fetch_page_storage_body,
+    find_attachment_id_by_name,
     page_id_from_url,
     parse_json_response,
     preserve_inline_comment_markers,
     publish_markdown,
     read_frontmatter_notify_watchers,
     read_frontmatter_page_url,
+    save_frontmatter_page_url,
     update_page,
     upload_attachments,
 )
 
 
 class PublishTests(unittest.TestCase):
+    def test_config_requires_each_publish_setting(self) -> None:
+        for config, setting in (
+            (Config(None, "DOCS", "123"), "BASE_URL"),
+            (Config("https://confluence.example.com", None, "123"), "SPACE"),
+            (Config("https://confluence.example.com", "DOCS", None), "PARENT_ID"),
+        ):
+            with self.subTest(setting=setting), self.assertRaisesRegex(RuntimeError, setting):
+                config.require_publish_config()
+
+    def test_check_kerberos_reports_missing_ticket(self) -> None:
+        with (
+            patch(
+                "obsidian_publish_confluence.publish.subprocess.run",
+                return_value=type("Completed", (), {"returncode": 1})(),
+            ),
+            self.assertRaisesRegex(RuntimeError, "No Kerberos ticket"),
+        ):
+            check_kerberos()
+
+    def test_parse_json_response_rejects_malformed_and_invalid_status(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "empty response"):
+            parse_json_response(" \n")
+        with self.assertRaisesRegex(RuntimeError, "non-JSON response: <html>"):
+            parse_json_response(" <html>")
+        with self.assertRaisesRegex(ConfluenceApiError, "invalid status code"):
+            parse_json_response('{"statusCode":"500"}')
+
+    def test_fetch_page_details_surfaces_missing_version_and_title(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_get", return_value={"version": {}}
+        ):
+            with self.assertRaisesRegex(ConfluenceApiError, "valid version info"):
+                fetch_page_details(config, "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_get",
+            return_value={"version": {"number": 2}},
+        ):
+            with self.assertRaisesRegex(RuntimeError, "title info"):
+                fetch_page_details(config, "123")
+
+    def test_fetch_page_details_relabels_missing_mapped_page(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_get",
+            side_effect=PageNotFoundError("missing", 404),
+        ):
+            with self.assertRaisesRegex(PageNotFoundError, "Mapped page ID 123"):
+                fetch_page_details(config, "123")
+
+    def test_fetch_page_storage_body_requires_storage_value(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_get",
+            return_value={"body": {"storage": {}}},
+        ):
+            with self.assertRaisesRegex(ConfluenceApiError, "storage body"):
+                fetch_page_storage_body(config, "123")
+
+    def test_attachment_lookup_validates_results_and_id(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_get",
+            return_value={"results": ["not an attachment"]},
+        ):
+            with self.assertRaisesRegex(ConfluenceApiError, "invalid attachment results"):
+                find_attachment_id_by_name(config, "123", "image file.png")
+        with patch(
+            "obsidian_publish_confluence.publish.confluence_get",
+            return_value={"results": [{"id": True}]},
+        ):
+            with self.assertRaisesRegex(ConfluenceApiError, "invalid attachment ID"):
+                find_attachment_id_by_name(config, "123", "image.png")
+
+    def test_upload_replaces_existing_attachment_after_conflict(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        attachment: AttachmentJson = {
+            "name": "image.png",
+            "data_b64": b64encode(b"image").decode("ascii"),
+        }
+        completed = [
+            type("Completed", (), {"stdout": '{"message":"already exists"}\n400', "stderr": ""})(),
+            type("Completed", (), {"stdout": "\n200", "stderr": ""})(),
+        ]
+        with (
+            patch(
+                "obsidian_publish_confluence.publish.subprocess.run", side_effect=completed
+            ) as run,
+            patch(
+                "obsidian_publish_confluence.publish.delete_attachment_by_name",
+                return_value=True,
+            ) as delete,
+        ):
+            upload_attachments(config, "123", [attachment])
+        self.assertEqual(run.call_count, 2)
+        delete.assert_called_once_with(config, "123", "image.png")
+
+    def test_upload_conflict_without_existing_attachment_surfaces_error(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        attachment: AttachmentJson = {
+            "name": "image.png",
+            "data_b64": b64encode(b"image").decode("ascii"),
+        }
+        with (
+            patch(
+                "obsidian_publish_confluence.publish.subprocess.run",
+                return_value=type(
+                    "Completed", (), {"stdout": '{"message":"bad request"}\n400', "stderr": ""}
+                )(),
+            ),
+            patch(
+                "obsidian_publish_confluence.publish.delete_attachment_by_name",
+                return_value=False,
+            ),
+            self.assertRaisesRegex(ConfluenceApiError, r"HTTP 400.*bad request"),
+        ):
+            upload_attachments(config, "123", [attachment])
+
+    def test_frontmatter_empty_url_and_unextractable_page_url_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("---\nconfluence_url: ''\n---\n# hi\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "cannot be empty"):
+                read_frontmatter_page_url(str(note))
+        with self.assertRaisesRegex(RuntimeError, "Cannot extract"):
+            page_id_from_url("https://confluence.example.com/display/DOCS/title")
+
+    def test_save_frontmatter_adds_mapping_to_existing_frontmatter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text("---\ntitle: Note\n---\n# hi\n", encoding="utf-8")
+            save_frontmatter_page_url(str(note), "https://confluence.example.com/pages/123")
+            result = note.read_text(encoding="utf-8")
+        self.assertIn('confluence_url: "https://confluence.example.com/pages/123"', result)
+        self.assertIn("title: Note", result)
+
+    def test_prereqs_stops_when_parent_page_is_not_accessible(self) -> None:
+        config = Config("https://confluence.example.com", "DOCS", "123")
+        with (
+            patch("obsidian_publish_confluence.publish.check_kerberos"),
+            patch("obsidian_publish_confluence.publish.curl_status", return_value="403"),
+            self.assertRaisesRegex(RuntimeError, "Cannot authenticate.*HTTP 403"),
+        ):
+            check_prereqs(config)
+
     def test_parse_json_response_surfaces_confluence_message(self) -> None:
         with self.assertRaises(ConfluenceApiError) as ctx:
             parse_json_response('{"statusCode":400,"message":"boom","reason":"Bad Request"}')
@@ -200,6 +351,35 @@ class PublishTests(unittest.TestCase):
                     publish_markdown(config, str(note))
 
             create_page.assert_not_called()
+
+    def test_stale_frontmatter_mapping_creates_page_and_replaces_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "note.md"
+            note.write_text(
+                '---\nconfluence_url: "https://confluence.example.com/pages/999"\n---\n# hi\n',
+                encoding="utf-8",
+            )
+            config = Config("https://confluence.example.com", "DOCS", "123")
+
+            with (
+                patch("obsidian_publish_confluence.publish.check_prereqs"),
+                patch(
+                    "obsidian_publish_confluence.publish.fetch_page_details",
+                    side_effect=PageNotFoundError("missing", 404),
+                ),
+                patch(
+                    "obsidian_publish_confluence.publish.create_page", return_value="321"
+                ) as create_page,
+                patch("obsidian_publish_confluence.publish.upload_attachments"),
+            ):
+                result = publish_markdown(config, str(note))
+
+            self.assertTrue(result.endswith("/pages/321"))
+            create_page.assert_called_once()
+            self.assertIn(
+                'confluence_url: "https://confluence.example.com/spaces/DOCS/pages/321"',
+                note.read_text(encoding="utf-8"),
+            )
 
     def test_attachment_upload_failure_is_fatal_and_includes_response(self) -> None:
         config = Config(

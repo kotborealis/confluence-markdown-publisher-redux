@@ -19,6 +19,7 @@ obsidian-publish-confluence = "obsidian_publish_confluence.cli:main"
 
 [project.optional-dependencies]
 dev = [
+  "coverage>=7.10",
   "ruff>=0.13.3",
   "ty>=0.0.1a16",
 ]
@@ -31,6 +32,15 @@ where = ["src"]
 
 [tool.setuptools_scm]
 fallback_version = "0.1.0"
+
+[tool.coverage.run]
+branch = true
+source = ["src/obsidian_publish_confluence"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 90
 
 [tool.ruff]
 target-version = "py310"
