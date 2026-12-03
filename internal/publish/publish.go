@@ -37,6 +37,16 @@ type Config struct {
 	BaseURL  string
 	Space    string
 	ParentID string
+	AuthMode string
+}
+
+func validAuthMode(mode string) bool {
+	switch mode {
+	case "auto", "sspi", "ccache":
+		return true
+	default:
+		return false
+	}
 }
 
 func integer(s string) any {
@@ -322,7 +332,16 @@ func preserveComments(old, body string, info func(string)) string {
 }
 
 func ConfigFromEnv() Config {
-	return Config{os.Getenv(envPrefix + "_BASE_URL"), os.Getenv(envPrefix + "_SPACE"), os.Getenv(envPrefix + "_PARENT_ID")}
+	authMode := os.Getenv(envPrefix + "_AUTH_MODE")
+	if authMode == "" {
+		authMode = "auto"
+	}
+	return Config{
+		BaseURL:  os.Getenv(envPrefix + "_BASE_URL"),
+		Space:    os.Getenv(envPrefix + "_SPACE"),
+		ParentID: os.Getenv(envPrefix + "_PARENT_ID"),
+		AuthMode: authMode,
+	}
 }
 
 type Doer interface {
@@ -336,6 +355,9 @@ type Publisher struct {
 }
 
 func New(config Config) *Publisher {
+	if config.AuthMode == "" {
+		config.AuthMode = "auto"
+	}
 	return &Publisher{Config: config, Info: func(s string) { fmt.Fprintln(os.Stderr, "  "+s) }}
 }
 
@@ -608,8 +630,11 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 		p.say(fmt.Sprintf("PlantUML:    %d macro(s)", result.PlantUMLCount))
 		return "DRY-RUN", nil
 	}
+	if !validAuthMode(p.Config.AuthMode) {
+		return "", fmt.Errorf("Invalid auth mode %q: expected auto, sspi, or ccache", p.Config.AuthMode)
+	}
 	if p.Client == nil {
-		client, err := kerberos.NewClient(p.Config.BaseURL)
+		client, err := kerberos.NewClient(p.Config.BaseURL, p.Config.AuthMode)
 		if err != nil {
 			return "", err
 		}

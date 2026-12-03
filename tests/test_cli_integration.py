@@ -80,6 +80,19 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertIn("Done: dry run", result.stdout)
         self.assertEqual(self.note.read_bytes(), self.original_note)
 
+    def test_invalid_auth_mode_is_rejected_and_cli_overrides_environment(self) -> None:
+        self.env["OBSIDIAN_PUBLISH_CONFLUENCE_AUTH_MODE"] = "invalid"
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid auth mode", result.stderr)
+
+        # A CLI selection takes precedence over the invalid environment value
+        # and reaches authentication initialization instead of mode validation.
+        self.env["KRB5CCNAME"] = "UNSUPPORTED:synthetic-cache"
+        result = self.run_cli("--auth-mode", "auto")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Invalid auth mode", result.stderr)
+
     def test_missing_file_cache_fails_before_network_or_file_writes(self) -> None:
         config = self.root / "krb5.conf"
         config.write_text(

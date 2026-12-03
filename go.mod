@@ -4,6 +4,8 @@ go 1.20
 
 require github.com/yuin/goldmark v1.7.8
 
+require github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e
+
 require (
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect

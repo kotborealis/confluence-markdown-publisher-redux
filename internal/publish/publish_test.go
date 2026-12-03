@@ -49,6 +49,41 @@ func TestDryRunDoesNotInvokeHelpersOrWriteFrontmatter(t *testing.T) {
 	}
 }
 
+func TestConfigFromEnvAuthModeDefaultsAndReadsEnvironment(t *testing.T) {
+	t.Setenv(envPrefix+"_AUTH_MODE", "")
+	if got := ConfigFromEnv().AuthMode; got != "auto" {
+		t.Fatalf("default auth mode = %q, want auto", got)
+	}
+	t.Setenv(envPrefix+"_AUTH_MODE", "ccache")
+	if got := ConfigFromEnv().AuthMode; got != "ccache" {
+		t.Fatalf("environment auth mode = %q, want ccache", got)
+	}
+}
+
+func TestPublishRejectsInvalidAuthModeBeforeInitializingAuth(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(note, []byte("# Hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123", AuthMode: "invalid"})
+	p.Info = func(string) {}
+	if _, err := p.Publish(note, "", "", false); err == nil || !strings.Contains(err.Error(), "Invalid auth mode") {
+		t.Fatalf("Publish error = %v, want invalid-auth-mode error", err)
+	}
+}
+
+func TestDryRunDoesNotValidateOrInitializeAuthMode(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(note, []byte("# Hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123", AuthMode: "invalid"})
+	p.Info = func(string) {}
+	if _, err := p.Publish(note, "", "", true); err != nil {
+		t.Fatalf("dry run with invalid auth mode = %v, want nil", err)
+	}
+}
+
 func TestPageIDParsesBothURLForms(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
 		{"https://example.test/spaces/SYN/pages/456/title", "456"},

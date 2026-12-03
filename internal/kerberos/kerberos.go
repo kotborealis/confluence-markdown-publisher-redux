@@ -6,68 +6,27 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
-
-	"github.com/jcmturner/gokrb5/v8/client"
-	"github.com/jcmturner/gokrb5/v8/config"
-	"github.com/jcmturner/gokrb5/v8/credentials"
-	"github.com/jcmturner/gokrb5/v8/spnego"
 )
 
 const (
 	credentialCacheEnv = "KRB5CCNAME"
 	kerberosConfigEnv  = "KRB5_CONFIG"
-	defaultConfigPath  = "/etc/krb5.conf"
 )
 
-// NewClient creates a SPNEGO-enabled HTTP client for the HTTP service at
-// serviceURL. The returned client uses Go's default transport, including proxy
-// environment variables and the system TLS root certificates.
-func NewClient(serviceURL string) (*spnego.Client, error) {
+// Doer is the HTTP request interface used by publishers.
+type Doer interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+// NewClient creates a Kerberos-authenticated HTTP client for serviceURL.
+// mode accepts auto, sspi, or ccache.
+func NewClient(serviceURL, mode string) (Doer, error) {
 	origin, err := serviceOrigin(serviceURL)
 	if err != nil {
 		return nil, err
 	}
-
-	cacheName, found := os.LookupEnv(credentialCacheEnv)
-	if !found {
-		cacheName = filepath.Join("/tmp", fmt.Sprintf("krb5cc_%d", os.Getuid()))
-	}
-	cachePath, err := parseCacheName(cacheName)
-	if err != nil {
-		return nil, err
-	}
-
-	configPath := os.Getenv(kerberosConfigEnv)
-	if configPath == "" {
-		configPath = defaultConfigPath
-	}
-	krbConfig, err := config.Load(configPath)
-	if err != nil {
-		return nil, fmt.Errorf("load Kerberos config: %w", err)
-	}
-	cache, err := credentials.LoadCCache(cachePath)
-	if err != nil {
-		return nil, fmt.Errorf("load Kerberos credential cache: %w", err)
-	}
-	krbClient, err := client.NewFromCCache(cache, krbConfig)
-	if err != nil {
-		return nil, fmt.Errorf("create Kerberos client from credential cache: %w", err)
-	}
-
-	httpClient := &http.Client{
-		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-			if !sameOrigin(origin, req.URL) {
-				return fmt.Errorf("refusing cross-origin redirect for Kerberos client")
-			}
-			return nil
-		},
-	}
-	// Let gokrb5 derive the SPN from the request host so DNS CNAME
-	// canonicalization works for Confluence aliases.
-	return spnego.NewClient(krbClient, httpClient, ""), nil
+	return newPlatformClient(origin, mode)
 }
 
 // parseCacheName accepts FILE cache names and plain filesystem paths. Other
@@ -76,7 +35,10 @@ func parseCacheName(name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("%s is empty", credentialCacheEnv)
 	}
-	if colon := strings.IndexByte(name, ':'); colon >= 0 {
+	// A drive-letter prefix (for example C:\cache) is a path, not a
+	// credential-cache type.
+	if colon := strings.IndexByte(name, ':'); colon >= 0 &&
+		!(colon == 1 && isDriveLetter(name[0])) {
 		scheme := name[:colon]
 		if !strings.EqualFold(scheme, "FILE") {
 			return "", fmt.Errorf("unsupported %s cache scheme %q (only FILE is supported)", credentialCacheEnv, scheme)
@@ -87,6 +49,29 @@ func parseCacheName(name string) (string, error) {
 		}
 	}
 	return name, nil
+}
+
+func isDriveLetter(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+func selectBackend(mode string, windows bool) (string, error) {
+	switch mode {
+	case "", "auto":
+		if windows {
+			return "sspi", nil
+		}
+		return "ccache", nil
+	case "sspi":
+		if !windows {
+			return "", fmt.Errorf("Kerberos mode %q is supported only on Windows", mode)
+		}
+		return "sspi", nil
+	case "ccache":
+		return "ccache", nil
+	default:
+		return "", fmt.Errorf("unsupported Kerberos mode %q (expected auto, sspi, or ccache)", mode)
+	}
 }
 
 func serviceOrigin(serviceURL string) (*url.URL, error) {

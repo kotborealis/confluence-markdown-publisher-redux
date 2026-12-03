@@ -15,6 +15,8 @@ func TestParseCacheName(t *testing.T) {
 		{name: "bare path", input: "/tmp/ccache", want: "/tmp/ccache"},
 		{name: "FILE path", input: "FILE:/tmp/ccache", want: "/tmp/ccache"},
 		{name: "case insensitive FILE", input: "file:/tmp/ccache", want: "/tmp/ccache"},
+		{name: "Windows drive path", input: `C:\krb5\cache`, want: `C:\krb5\cache`},
+		{name: "FILE Windows drive path", input: `FILE:C:\krb5\cache`, want: `C:\krb5\cache`},
 		{name: "unsupported scheme", input: "KEYRING:primary", wantErr: true},
 		{name: "empty FILE path", input: "FILE:", wantErr: true},
 		{name: "empty name", input: "", wantErr: true},
@@ -27,6 +29,35 @@ func TestParseCacheName(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("parseCacheName(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSelectBackend(t *testing.T) {
+	tests := []struct {
+		name    string
+		mode    string
+		windows bool
+		want    string
+		wantErr bool
+	}{
+		{name: "empty defaults unix", windows: false, want: "ccache"},
+		{name: "auto unix", mode: "auto", windows: false, want: "ccache"},
+		{name: "auto windows", mode: "auto", windows: true, want: "sspi"},
+		{name: "sspi windows", mode: "sspi", windows: true, want: "sspi"},
+		{name: "sspi unsupported", mode: "sspi", wantErr: true},
+		{name: "ccache windows", mode: "ccache", windows: true, want: "ccache"},
+		{name: "invalid mode", mode: "other", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := selectBackend(tt.mode, tt.windows)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("selectBackend(%q, %v) error = %v, wantErr %v", tt.mode, tt.windows, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("selectBackend(%q, %v) = %q, want %q", tt.mode, tt.windows, got, tt.want)
 			}
 		})
 	}

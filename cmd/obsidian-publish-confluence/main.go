@@ -20,6 +20,7 @@ func flagsBeforeArguments(args []string) []string {
 		"-space": true, "--space": true,
 		"-parent-id": true, "--parent-id": true,
 		"-base-url": true, "--base-url": true,
+		"-auth-mode": true, "--auth-mode": true,
 	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -54,6 +55,7 @@ func run(args []string) int {
 	space := fs.String("space", "", "Confluence space key")
 	parent := fs.String("parent-id", "", "Parent page ID")
 	base := fs.String("base-url", "", "Confluence base URL")
+	authMode := fs.String("auth-mode", "", "Authentication mode: auto, sspi, or ccache")
 	dry := fs.Bool("dry-run", false, "Convert and show actions without publishing")
 	if err := fs.Parse(flagsBeforeArguments(args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -66,6 +68,19 @@ func run(args []string) int {
 		return 1
 	}
 	cfg := publish.ConfigFromEnv()
+	authModeSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "auth-mode" {
+			authModeSet = true
+		}
+	})
+	if authModeSet {
+		if *authMode == "" {
+			fmt.Fprintln(os.Stderr, `ERROR: Invalid auth mode "": expected auto, sspi, or ccache`)
+			return 1
+		}
+		cfg.AuthMode = *authMode
+	}
 	if *space != "" {
 		cfg.Space = *space
 	}
