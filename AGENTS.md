@@ -2,67 +2,55 @@
 
 ## Project purpose
 
-`obsidian-publish-confluence` publishes Obsidian-flavored Markdown to Confluence over Kerberos.
+`obsidian-publish-confluence` is a Go CLI that publishes Obsidian-flavored Markdown to Confluence over Kerberos.
 
-Main entrypoints:
+Main entrypoint:
 
-- `src/obsidian_publish_confluence/cli.py`
-- `src/obsidian_publish_confluence/publish.py`
-- `src/obsidian_publish_confluence/convert.py`
+- `cmd/obsidian-publish-confluence/main.go`
+
+Core packages are under `internal/`.
 
 ## Local development
 
-- Use Python 3.10+.
-- Install locally with `pipx install --force .` or `python -m pip install -e .`.
-- After every code change, reinstall the local CLI with `pipx install --force .` before finishing so the locally installed `obsidian-publish-confluence` command runs the updated code. Verify the installed command when practical.
-- Build with `python -m build`.
-- Run tests and report project-level coverage, including CLI subprocesses, with `PYTHONPATH=src coverage run -m unittest discover -s tests`, `coverage combine`, and `coverage report --show-missing`.
-- Run lint with `ruff check .`.
-- Run format check with `ruff format --check .`.
-- Run type checks with `ty check --python .venv` or `ty check --python <your-venv>`.
+- Use Go 1.20 or newer.
+- Run all Go tests with `go test ./...`; focused tests can target a package, for example `go test ./internal/convert`.
+- For coverage, use `go test -coverprofile=coverage.out ./...` and inspect with `go tool cover -func=coverage.out`.
+- Build the CLI with `go build ./cmd/obsidian-publish-confluence`.
+- Verify module checksums with `go mod verify`.
+- Do not use the historical Python packaging, pipx, Ruff, or ty instructions for current development.
 
 ## Release flow
 
-- Package version is derived from Git tags via `setuptools-scm`.
-- Release tags must look like `v0.1.0`, `v0.1.1`, etc.
-- GitHub Release `published` triggers `.github/workflows/publish.yml`.
-- PyPI publishing uses Trusted Publishing.
+- Versioning is derived from Git tags such as `v0.1.0`.
+- GitHub Releases provide binaries for Linux, macOS, and Windows, with checksums for downloaded artifacts.
 
 ## Confluence behavior
 
-- Auth mode is Kerberos-only.
-- The Go publisher supports `auto`, `sspi`, and `ccache`. `auto` is the default: Windows uses SSPI with the current logged-in domain credentials; non-Windows uses a MIT FILE credential cache.
-- `--auth-mode` and `OBSIDIAN_PUBLISH_CONFLUENCE_AUTH_MODE` select the Go publisher's mode; the CLI flag overrides the environment variable. There is no silent fallback.
-- Windows `sspi` uses the Windows Kerberos SSP, not generic Negotiate with NTLM fallback, and requires a domain-enabled Windows host for a live domain exchange. SSPI uses the current logged-in domain credentials; no `kinit` or `klist` is required for domain SSO.
-- `ccache` mode uses MIT FILE credential caches. On Windows, `KRB5CCNAME` and `KRB5_CONFIG` must both be explicitly set. On Linux, `KRB5CCNAME` selects the cache, defaulting to `/tmp/krb5cc_<uid>`; users acquire or refresh tickets externally with `kinit`. `KRB5_CONFIG` selects the Kerberos configuration, otherwise `/etc/krb5.conf` is used.
-- HTTPS and ordinary TLS certificate verification are mandatory; do not enable insecure TLS. SSPI validates Kerberos AP_REP mutual authentication. The Go `gokrb5` FILE-cache mode does not validate AP_REP and relies on TLS endpoint authentication.
-- A live SSPI domain exchange can only be verified on a domain-enabled Windows host; ordinary CI proves builds and unit tests, not the domain exchange.
-- The Python package's installation instructions are separate from the Go publisher's runtime/authentication behavior; do not imply that the Python publisher has been migrated.
-- Existing pages are updated only when `confluence_url` is in frontmatter or `--page-url` is provided.
-- If there is no page ID, the tool creates a new page instead of matching by title.
-- Attachments must be uploaded on both create and update.
-- API errors should surface Confluence HTTP status and message instead of generic key errors.
-- `--dry-run` must not call Confluence or require Kerberos, a credential cache, or network access.
+- Authentication is Kerberos-only; supported modes are `auto`, `sspi`, and `ccache`. The CLI flag overrides `OBSIDIAN_PUBLISH_CONFLUENCE_AUTH_MODE`; there is no silent fallback.
+- `auto` uses Windows SSPI with current logged-in domain credentials or a MIT FILE cache on Linux/macOS.
+- Windows `sspi` uses the Kerberos SSP, not generic Negotiate with NTLM fallback. No `kinit` is needed for current-logon domain SSO, but a live exchange requires a domain-enabled Windows host.
+- FILE-cache mode uses `KRB5CCNAME`; on Linux/macOS users obtain tickets externally with `kinit`. `KRB5_CONFIG` selects configuration, otherwise `/etc/krb5.conf` is used. Windows `ccache` requires both `KRB5CCNAME` and `KRB5_CONFIG` explicitly.
+- HTTPS and ordinary TLS certificate verification are mandatory. SSPI validates AP_REP mutual authentication; Go `gokrb5` FILE-cache mode does not and relies on TLS endpoint authentication.
+- Existing pages are updated only when `confluence_url` is in frontmatter or `--page-url` is provided. Without a page ID, create a new page rather than matching by title.
+- Upload attachments on both create and update. Surface Confluence HTTP status and message for API errors.
+- `--dry-run` must not call Confluence or require Kerberos, a cache, or network access.
 
 ## Obsidian behavior
 
-- Image embeds like `![[image.png]]` and `![[image.png|400]]` are converted to Confluence attachments.
-- Numeric Obsidian image suffixes are mapped to Confluence image widths.
+- Image embeds and Canvas embeds are converted to attachments; numeric image suffixes map to Confluence widths.
 - Non-image wiki links stay as text.
-- `plantuml` / `puml` fenced blocks are converted directly to the native Confluence `plantuml` macro.
-- `table-of-contents` fenced blocks are converted directly to the native Confluence TOC macro.
-- Attachment names are automatically namespaced as `opc-<hash>-<basename>` to avoid collisions.
+- `plantuml` / `puml` and `table-of-contents` fenced blocks convert to native Confluence macros.
+- Attachment names are namespaced as `opc-<hash>-<basename>` to avoid collisions.
 
 ## Environment variables
 
 - `OBSIDIAN_PUBLISH_CONFLUENCE_BASE_URL`
 - `OBSIDIAN_PUBLISH_CONFLUENCE_SPACE`
 - `OBSIDIAN_PUBLISH_CONFLUENCE_PARENT_ID`
-- `OBSIDIAN_PUBLISH_CONFLUENCE_AUTH_MODE` (Go publisher: `auto`, `sspi`, or `ccache`)
+- `OBSIDIAN_PUBLISH_CONFLUENCE_AUTH_MODE` (`auto`, `sspi`, or `ccache`)
 
 ## Things to avoid
 
-- Do not reintroduce title-based page adoption.
-- Do not hardcode company-specific defaults into the published package.
+- Do not reintroduce title-based page adoption or hardcode company-specific defaults.
 - Do not reintroduce attachment-based PlantUML rendering.
-- Page association is stored in Markdown frontmatter; do not reintroduce title-based page adoption.
+- Page association belongs in Markdown frontmatter; preserve it there.

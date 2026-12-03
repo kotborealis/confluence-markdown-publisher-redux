@@ -1,5 +1,8 @@
 # Changelog
 
+The current CLI and release artifacts are Go-based. Earlier entries record historical
+project changes; Python package publishing is not the current release target.
+
 ## 0.1.14 - 2026-12-02
 
 - Convert `table-of-contents` fenced blocks to the native Confluence TOC macro.
@@ -21,4 +24,4 @@
 - Resolve local images recursively and namespace their attachment names.
 - Validate Confluence API responses, page IDs, and frontmatter page URLs.
 - Render multiline Canvas group and edge labels.
-- Test supported Python versions in CI and verify release tags before publishing.
+- Historically, CI tested supported Python versions and verified release tags before publishing.

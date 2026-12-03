@@ -1,15 +1,16 @@
-# План улучшений
+# Go migration status
 
-Каждый пункт выполняется отдельным коммитом. После каждого пункта запускаются
-тесты и проверки Ruff/ty.
+The repository's current publisher is a Go CLI. The migration includes the CLI,
+Markdown/Canvas conversion, Confluence publishing, Kerberos authentication, and
+Linux/macOS/Windows release binaries. Python package and PyPI release instructions
+are historical and are not the current release target.
 
-1. [x] Защитить публикацию от дублей страниц и незаметных ошибок загрузки attachments.
-2. [x] Безопасно экранировать CDATA в code и PlantUML блоках.
-3. [x] Поддержать ordered checkbox lists в Confluence tasks.
-4. [x] Улучшить рекурсивный поиск изображений и устранить коллизии имён attachments.
-5. [x] Валидировать JSON API-ответы, page ID и ключ `confluence_url` во frontmatter.
-6. [x] Рендерить многострочные Canvas group/edge labels.
-7. [x] Укрепить CI и release workflow: matrix Python, проверка версии tag, wheel smoke test,
-   чистые artifacts и явные permissions.
-8. [x] Обновить README и добавить CHANGELOG.
-9. [x] Выполнить полный набор проверок, создать `v0.1.11`, push и GitHub Release.
+## Verification practices
+
+- Run the Go suite with `go test ./...` (or a focused package test while developing).
+- Check coverage with `go test -coverprofile=coverage.out ./...` and
+  `go tool cover -func=coverage.out`.
+- Build with `go build ./cmd/obsidian-publish-confluence` and verify dependencies
+  with `go mod verify`.
+- CI/unit tests do not prove a live Windows SSPI domain exchange; validate that on
+  a domain-enabled Windows host.

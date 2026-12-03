@@ -6,100 +6,16 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    name: build (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+  go-test:
+    name: Go tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        python-version: ["3.10", "3.12", "3.13"]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.4"
-
-      - name: Install tools and dependencies
-        run: python -m pip install --upgrade build setuptools-scm && python -m pip install -e .[dev]
-
-      - name: Run ruff lint
-        run: ruff check .
-
-      - name: Run ruff format check
-        run: ruff format --check .
-
-      - name: Run ty
-        run: ty check --python "$(python -c 'import sys; print(sys.prefix)')"
-
-      - name: Run tests
-        run: |
-          PYTHONPATH=src coverage run -m unittest discover -s tests
-          coverage combine
-          coverage report --show-missing
-
-      - name: Build package
-        if: matrix.python-version == '3.12'
-        run: rm -rf dist build src/*.egg-info && python -m build
-
-      - name: Smoke-test wheel
-        if: matrix.python-version == '3.12'
-        run: python -m pip install --force-reinstall --no-deps dist/*.whl && python -c "import obsidian_publish_confluence"
-
-      - name: Upload distributions
-        if: matrix.python-version == '3.12'
-        uses: actions/upload-artifact@v4
-        with:
-          name: python-package-distributions
-          path: dist/*
-          if-no-files-found: error
-
-  go-static:
-    name: Go tests and static linux/amd64 build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.4"
-
-      - name: Run Go tests
-        env:
-          GO111MODULE: "on"
-        run: |
-          go mod download
-          go mod verify
-          go test ./...
-
-      - name: Verify static linux/amd64 binary
-        env:
-          CGO_ENABLED: "0"
-          GO111MODULE: "on"
-          GOOS: linux
-          GOARCH: amd64
-        run: |
-          go build -trimpath -ldflags="-s -w" -o /tmp/obsidian-publish-confluence ./cmd/obsidian-publish-confluence
-          file /tmp/obsidian-publish-confluence | grep -q "statically linked"
-          output="$(ldd /tmp/obsidian-publish-confluence 2>&1 || true)"
-          echo "$output"
-          [[ "$output" == *"not a dynamic executable"* ]]
-
-  go-windows:
-    name: Go tests and windows/amd64 build
-    runs-on: windows-latest
-    permissions:
-      contents: read
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -115,18 +31,46 @@ jobs:
           go mod verify
           go test ./...
 
+      - name: Enforce Linux aggregate coverage >= 80%
+        if: runner.os == 'Linux'
+        env:
+          GO111MODULE: "on"
+        run: |
+          go test -coverpkg=./... -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | awk '
+            /^total:/ {
+              coverage = $3
+              sub(/%$/, "", coverage)
+              printf "Aggregate coverage: %s%%\n", coverage
+              if (coverage + 0 < 80) exit 1
+              found = 1
+            }
+            END {
+              if (!found) {
+                print "Could not find aggregate coverage total" > "/dev/stderr"
+                exit 1
+              }
+            }
+          '
+
+      - name: Verify static linux/amd64 binary
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: "0"
+          GO111MODULE: "on"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          go build -trimpath -ldflags="-s -w" -o /tmp/obsidian-publish-confluence ./cmd/obsidian-publish-confluence
+          file /tmp/obsidian-publish-confluence | grep -q "statically linked"
+          output="$(ldd /tmp/obsidian-publish-confluence 2>&1 || true)"
+          echo "$output"
+          [[ "$output" == *"not a dynamic executable"* ]]
+
       - name: Build windows/amd64 binary
+        if: runner.os == 'Windows'
         env:
           GO111MODULE: "on"
           GOOS: windows
           GOARCH: amd64
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          go build -trimpath -ldflags="-s -w" -o dist/obsidian-publish-confluence-windows-amd64.exe ./cmd/obsidian-publish-confluence
-
-      - name: Upload Windows binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: obsidian-publish-confluence-windows-amd64
-          path: dist/obsidian-publish-confluence-windows-amd64.exe
-          if-no-files-found: error
+        run: go build -trimpath -ldflags="-s -w" -o obsidian-publish-confluence-windows-amd64.exe ./cmd/obsidian-publish-confluence
