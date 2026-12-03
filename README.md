@@ -24,15 +24,15 @@ Versioning is derived from Git tags for releases.
 
 ## Requirements
 
-- The Go publisher requires no `curl` or `klist` executable.
-- `kinit` is used to acquire or refresh a Kerberos ticket.
 - A Confluence instance that accepts Kerberos authentication.
+- On Windows, SSPI domain authentication requires a domain-enabled Windows host.
 
-The Python package and its installation instructions below remain available separately; the Go publisher's runtime behavior described here does not imply that the Python publisher has been migrated.
+The authentication modes below describe the Go publisher. The Python package and its installation instructions remain separate; these Go runtime details do not imply that the Python publisher has been migrated.
 
 ## Installation
 
 ```bash
+# Install the Python package
 pip install obsidian-publish-confluence
 ```
 
@@ -78,13 +78,15 @@ notify_watchers: false
 
 ## Kerberos
 
-The Go publisher uses pure-Go SPNEGO and reads a MIT FILE credential cache. Set `KRB5CCNAME` to the cache path, or it uses `/tmp/krb5cc_<uid>` by default. Only FILE caches are supported. Use `kinit` to acquire or refresh the ticket; `klist` is not required.
+The Go publisher supports `auto`, `sspi`, and `ccache` authentication modes. Select a mode with `--auth-mode` or `OBSIDIAN_PUBLISH_CONFLUENCE_AUTH_MODE`; the command-line flag overrides the environment variable. There is no silent fallback if the selected mode cannot authenticate.
 
-```bash
-kinit YOUR_LOGIN@REALM.EXAMPLE
-```
+- `auto` is the default. On Windows it uses SSPI with the current logged-in domain credentials. On non-Windows systems it uses a MIT FILE credential cache.
+- `sspi` explicitly uses the Windows Kerberos Security Support Provider (SSP), not generic Negotiate with NTLM fallback. No `kinit` or `klist` is needed for Windows domain SSO.
+- `ccache` uses a MIT FILE credential cache. On Windows this mode requires both `KRB5CCNAME` and `KRB5_CONFIG` to be set explicitly. On Linux, FILE-cache authentication (including `auto`) uses `KRB5CCNAME` for the cache path (default `/tmp/krb5cc_<uid>` if unset); acquire or refresh the ticket externally with `kinit`.
 
-Kerberos configuration is read from `KRB5_CONFIG` when set, otherwise `/etc/krb5.conf`. Publishing requires HTTPS, with Go's normal TLS certificate verification and proxy environment settings; insecure TLS is not enabled. The SPNEGO library does not validate Kerberos AP_REP mutual authentication, so TLS certificate validation provides server authentication.
+Kerberos configuration for FILE-cache mode is read from `KRB5_CONFIG` when set, otherwise `/etc/krb5.conf` (except that Windows `ccache` mode requires it explicitly). Publishing requires HTTPS and normal TLS certificate verification; insecure TLS is not enabled. Windows SSPI validates Kerberos AP_REP mutual authentication. The Go `gokrb5` FILE-cache mode does not validate AP_REP and relies on TLS endpoint authentication.
+
+An actual SSPI domain exchange can only be verified on a domain-enabled Windows host. Ordinary CI runs can verify builds and unit tests, but do not prove a live SSPI domain exchange.
 
 ## PlantUML
 

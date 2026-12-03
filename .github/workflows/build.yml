@@ -94,3 +94,39 @@ jobs:
           output="$(ldd /tmp/obsidian-publish-confluence 2>&1 || true)"
           echo "$output"
           [[ "$output" == *"not a dynamic executable"* ]]
+
+  go-windows:
+    name: Go tests and windows/amd64 build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+
+      - name: Verify modules and run Go tests
+        env:
+          GO111MODULE: "on"
+        run: |
+          go mod download
+          go mod verify
+          go test ./...
+
+      - name: Build windows/amd64 binary
+        env:
+          GO111MODULE: "on"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          go build -trimpath -ldflags="-s -w" -o dist/obsidian-publish-confluence-windows-amd64.exe ./cmd/obsidian-publish-confluence
+
+      - name: Upload Windows binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: obsidian-publish-confluence-windows-amd64
+          path: dist/obsidian-publish-confluence-windows-amd64.exe
+          if-no-files-found: error
