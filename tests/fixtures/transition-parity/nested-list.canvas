@@ -1,0 +1,1 @@
+{"nodes":[{"id":"list-node","type":"text","text":"- First parent item\n  - Nested child item\n    - Deeper child item\n- Second parent with **bold content**","x":0,"y":0,"width":360,"height":220}],"edges":[]}

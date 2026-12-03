@@ -7,9 +7,9 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -51,13 +51,6 @@ def fail(message):
     print("unexpected fake curl request: " + message, file=sys.stderr)
     raise SystemExit(91)
 
-if "-w" in args and "%{http_code}" in args:
-    url = args[-1]
-    if urlsplit(url).path.endswith("/content/123"):
-        print("200", end="")
-        raise SystemExit(0)
-    fail("status probe " + url)
-
 url = next((arg for arg in reversed(args) if arg.startswith("http")), "")
 if not url:
     fail("missing request URL")
@@ -66,10 +59,20 @@ method = "GET"
 if "-X" in args:
     method = args[args.index("-X") + 1]
 
+def respond(body="", status=200):
+    if body:
+        sys.stdout.write(body)
+    sys.stdout.write("\n")
+    sys.stdout.write(str(status))
+
+if path.endswith("/content/123"):
+    respond()
+    raise SystemExit(0)
+
 if upload:
     if method != "GET" or not path.endswith("/content/456/child/attachment"):
         fail("multipart " + url)
-    print('{"results":[]}\n200')
+    respond('{"results":[]}')
 elif method == "POST":
     if (
         path != "/rest/api/content"
@@ -78,18 +81,21 @@ elif method == "POST":
     ):
         fail("POST " + url)
     if state.get("failure") == "post400":
-        print('{"statusCode":400,"message":"synthetic rejection","reason":"Bad Request"}')
+        respond(
+            '{"statusCode":400,"message":"synthetic rejection","reason":"Bad Request"}',
+            400,
+        )
     else:
-        print('{"id":"456"}')
+        respond('{"id":"456"}')
 elif method == "PUT":
     if path != "/rest/api/content/456":
         fail("PUT " + url)
-    print('{"version":{"number":8}}')
+    respond('{"version":{"number":8}}')
 elif method == "GET" and path == "/rest/api/content/456":
     if "expand=version" in url:
-        print('{"title":"Integration Sample","version":{"number":7}}')
+        respond('{"title":"Integration Sample","version":{"number":7}}')
     elif "expand=body.storage" in url:
-        print(json.dumps({"body":{"storage":{"value":state["old_body"]}}}))
+        respond(json.dumps({"body":{"storage":{"value":state["old_body"]}}}))
     else:
         fail("page GET " + url)
 else:
@@ -106,6 +112,25 @@ raise SystemExit(int(os.environ.get("KLIST_STATUS", "0")))
 
 
 class CliIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.build_temp = tempfile.TemporaryDirectory()
+        cls.cli = Path(cls.build_temp.name) / "opc"
+        build_env = os.environ.copy()
+        build_env["GO111MODULE"] = "on"
+        subprocess.run(
+            ["go", "build", "-o", str(cls.cli), "./cmd/obsidian-publish-confluence"],
+            cwd=Path(__file__).parents[1],
+            env=build_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.build_temp.cleanup()
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -122,10 +147,10 @@ class CliIntegrationTests(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
             path.chmod(0o755)
         self.env = os.environ.copy()
+        self.env.pop("PYTHONPATH", None)
         self.env.update(
             {
                 "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
-                "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
                 "OBSIDIAN_PUBLISH_CONFLUENCE_BASE_URL": "https://confluence.integration.test",
                 "OBSIDIAN_PUBLISH_CONFLUENCE_SPACE": "SYN",
                 "OBSIDIAN_PUBLISH_CONFLUENCE_PARENT_ID": "123",
@@ -149,7 +174,7 @@ class CliIntegrationTests(unittest.TestCase):
         self, *args: str, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-m", "obsidian_publish_confluence.cli", str(self.note), *args],
+            [str(self.cli), str(self.note), *args],
             cwd=Path(__file__).parents[1],
             env=env or self.env,
             text=True,
@@ -195,8 +220,47 @@ class CliIntegrationTests(unittest.TestCase):
         )
         self.assertTrue(any(name.endswith("-board.canvas") for name in uploads))
         self.assertTrue(any(name.endswith("-board.svg") for name in uploads))
-        self.assertTrue(
-            any(b"Canvas start" in data for name, data in uploads.items() if name.endswith(".svg"))
+        svg = next(data.decode("utf-8") for name, data in uploads.items() if name.endswith(".svg"))
+        svg_root = ET.fromstring(svg)
+        visible_svg_text = "".join(svg_root.itertext())
+        for expected in (
+            "Canvas start",
+            "Canvas Markdown",
+            "A quoted Canvas insight",
+            "Bold label",
+            "italic label",
+            "inline_code",
+            "Project link",
+            "Parent item",
+            "Nested child",
+            "canvas code",
+        ):
+            self.assertIn(expected, visible_svg_text)
+        self.assertIn("<text", svg)
+        self.assertIn("<tspan", svg)
+        self.assertRegex(svg, r"(?:href|xlink:href)=\"https://example\.test/docs\"")
+        self.assertRegex(svg, r"(?:code|font-family|font-style|font-weight)")
+
+        def text_position(fragment: str) -> tuple[str | None, ...]:
+            matches = [
+                element
+                for element in svg_root.iter()
+                if fragment in "".join(element.itertext())
+                and element.tag.rsplit("}", 1)[-1] in {"text", "tspan"}
+            ]
+            self.assertTrue(matches, f"SVG text missing {fragment!r}")
+            element = matches[-1]
+            return tuple(element.get(attr) for attr in ("x", "y", "dx", "dy"))
+
+        self.assertNotEqual(
+            text_position("Wrap"),
+            text_position("narrow"),
+            "ordinary text in the narrow node should wrap onto separate rows",
+        )
+        self.assertNotEqual(
+            text_position("First hard-break row"),
+            text_position("Second hard-break row"),
+            "a single newline should render as a hard break",
         )
         self.assertIn("confluence_url:", self.note.read_text())
 
