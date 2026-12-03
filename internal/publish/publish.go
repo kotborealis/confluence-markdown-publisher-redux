@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"math"
+	"mime/multipart"
+	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -19,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"obsidian-publish-confluence/internal/convert"
+	"obsidian-publish-confluence/internal/kerberos"
 )
 
 const envPrefix = "OBSIDIAN_PUBLISH_CONFLUENCE"
@@ -59,73 +62,62 @@ func (p *Publisher) upload(id string, attachments []convert.Attachment) error {
 	}
 	p.say(fmt.Sprintf("Uploading %d attachment(s)...", len(attachments)))
 	for _, a := range attachments {
-		f, e := os.CreateTemp("", "opc-upload-*")
-		if e != nil {
-			return e
-		}
 		name := a.Name
-		if _, e = f.Write(a.Data); e != nil {
-			f.Close()
-			os.Remove(f.Name())
-			return e
-		}
-		f.Close()
-		upload := func() (string, string, error) {
-			args := []string{"-s", "-w", "\n%{http_code}", "--negotiate", "-u", ":", "-H", "X-Atlassian-Token: no-check", "-F", "file=@" + f.Name() + ";filename=" + name, p.apiURL() + "/content/" + id + "/child/attachment"}
-			b, e := p.Run("curl", args, nil)
-			if e != nil {
-				return "", "", e
+		upload := func() (int, string, error) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			part, err := writer.CreateFormFile("file", name)
+			if err != nil {
+				return 0, "", err
 			}
-			body, code, _ := strings.Cut(strings.TrimRight(string(b), "\n"), "\n")
-			return code, strings.TrimSpace(body), nil
+			if _, err = part.Write(a.Data); err != nil {
+				return 0, "", err
+			}
+			if err = writer.Close(); err != nil {
+				return 0, "", err
+			}
+			respBody, status, err := p.request(http.MethodPost, p.apiURL()+"/content/"+id+"/child/attachment", body.Bytes(), writer.FormDataContentType(), http.Header{"X-Atlassian-Token": []string{"no-check"}})
+			return status, strings.TrimSpace(string(respBody)), err
 		}
 		code, detail, e := upload()
 		if e != nil {
-			os.Remove(f.Name())
 			return e
 		}
-		if code == "400" {
+		if code == http.StatusBadRequest {
 			enc := url.QueryEscape(name)
 			res, ge := p.get("/content/" + id + "/child/attachment?filename=" + enc)
 			if ge != nil {
-				os.Remove(f.Name())
 				return ge
 			}
 			arr, ok := res["results"].([]any)
 			if !ok {
-				os.Remove(f.Name())
 				return errors.New("Confluence API returned invalid attachment results")
 			}
 			if len(arr) > 0 {
 				aid, ok := num(obj(arr[0])["id"])
 				if !ok {
-					os.Remove(f.Name())
 					return errors.New("Confluence API returned an invalid attachment ID")
 				}
-				_, deleteStatus, ge := p.request([]string{"-X", "DELETE", p.apiURL() + "/content/" + aid}, nil)
+				_, deleteStatus, ge := p.request(http.MethodDelete, p.apiURL()+"/content/"+aid, nil, "", nil)
 				if ge != nil {
-					os.Remove(f.Name())
 					return ge
 				}
 				if deleteStatus < 200 || deleteStatus >= 300 {
-					os.Remove(f.Name())
 					return fmt.Errorf("Failed to delete attachment %s (HTTP %d)", name, deleteStatus)
 				}
 				p.say("Attachment " + name + " already exists, replacing it...")
 				code, detail, e = upload()
 				if e != nil {
-					os.Remove(f.Name())
 					return e
 				}
 			}
 		}
-		os.Remove(f.Name())
-		if code != "200" {
+		if code != http.StatusOK {
 			suffix := ""
 			if detail != "" {
 				suffix = ": " + detail
 			}
-			return fmt.Errorf("Failed to upload attachment %s (HTTP %s)%s", name, code, suffix)
+			return fmt.Errorf("Failed to upload attachment %s (HTTP %d)%s", name, code, suffix)
 		}
 		p.say("Uploaded: " + name)
 	}
@@ -333,32 +325,18 @@ func ConfigFromEnv() Config {
 	return Config{os.Getenv(envPrefix + "_BASE_URL"), os.Getenv(envPrefix + "_SPACE"), os.Getenv(envPrefix + "_PARENT_ID")}
 }
 
-type Runner func(name string, args []string, stdin []byte) ([]byte, error)
+type Doer interface {
+	Do(*http.Request) (*http.Response, error)
+}
 
 type Publisher struct {
 	Config Config
-	Run    Runner
+	Client Doer
 	Info   func(string)
 }
 
 func New(config Config) *Publisher {
-	return &Publisher{Config: config, Run: runCommand, Info: func(s string) { fmt.Fprintln(os.Stderr, "  "+s) }}
-}
-
-func runCommand(name string, args []string, stdin []byte) ([]byte, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Stdin = bytes.NewReader(stdin)
-	cmd.Env = os.Environ()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if stderr.Len() > 0 {
-			return nil, fmt.Errorf("%s", strings.TrimSpace(stderr.String()))
-		}
-		return nil, err
-	}
-	return out, nil
+	return &Publisher{Config: config, Info: func(s string) { fmt.Fprintln(os.Stderr, "  "+s) }}
 }
 
 func (p *Publisher) say(s string) {
@@ -386,28 +364,26 @@ func (p *Publisher) requireConfig() error {
 	return nil
 }
 
-func (p *Publisher) request(args []string, input []byte) ([]byte, int, error) {
-	base := []string{"-s", "-w", "\n%{http_code}", "--negotiate", "-u", ":", "-H", "Content-Type: application/json"}
-	result, err := p.Run("curl", append(base, args...), input)
+func (p *Publisher) request(method, target string, input []byte, contentType string, headers http.Header) ([]byte, int, error) {
+	req, err := http.NewRequest(method, target, bytes.NewReader(input))
 	if err != nil {
 		return nil, 0, err
 	}
-	body, status, ok := splitHTTPStatus(result)
-	if !ok {
-		return result, 0, nil
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
-	return append([]byte(nil), body...), status, nil
-}
-
-func splitHTTPStatus(result []byte) ([]byte, int, bool) {
-	if len(result) < 4 || result[len(result)-4] != '\n' {
-		return result, 0, false
+	for key, values := range headers {
+		for _, value := range values {
+			req.Header.Add(key, value)
+		}
 	}
-	code, err := strconv.Atoi(string(result[len(result)-3:]))
+	resp, err := p.Client.Do(req)
 	if err != nil {
-		return result, 0, false
+		return nil, 0, err
 	}
-	return result[:len(result)-4], code, true
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	return body, resp.StatusCode, err
 }
 
 type apiError struct {
@@ -473,7 +449,7 @@ func parseResponse(data []byte, httpStatus ...int) (map[string]any, error) {
 }
 
 func (p *Publisher) get(path string) (map[string]any, error) {
-	b, status, e := p.request([]string{p.apiURL() + path}, nil)
+	b, status, e := p.request(http.MethodGet, p.apiURL()+path, nil, "", nil)
 	if e != nil {
 		return nil, e
 	}
@@ -484,7 +460,7 @@ func (p *Publisher) send(method, path string, payload any) (map[string]any, erro
 	if e != nil {
 		return nil, e
 	}
-	returnRaw, status, e := p.request([]string{"-X", method, p.apiURL() + path, "--data-binary", "@-"}, b)
+	returnRaw, status, e := p.request(method, p.apiURL()+path, b, "application/json", nil)
 	if e != nil {
 		return nil, e
 	}
@@ -632,10 +608,14 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 		p.say(fmt.Sprintf("PlantUML:    %d macro(s)", result.PlantUMLCount))
 		return "DRY-RUN", nil
 	}
-	if _, e := p.Run("klist", []string{"-s"}, nil); e != nil {
-		return "", errors.New("No Kerberos ticket. Run: kinit <your-login>@REALM")
+	if p.Client == nil {
+		client, err := kerberos.NewClient(p.Config.BaseURL)
+		if err != nil {
+			return "", err
+		}
+		p.Client = client
 	}
-	_, status, e := p.request([]string{"-o", "/dev/null", p.apiURL() + "/content/" + p.Config.ParentID}, nil)
+	_, status, e := p.request(http.MethodGet, p.apiURL()+"/content/"+p.Config.ParentID, nil, "", nil)
 	if e != nil {
 		return "", e
 	}

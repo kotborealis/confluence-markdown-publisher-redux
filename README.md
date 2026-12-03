@@ -24,10 +24,11 @@ Versioning is derived from Git tags for releases.
 
 ## Requirements
 
-- Python 3.10+
-- `curl`
-- `kinit` and `klist`
-- A Confluence instance that accepts Kerberos auth via `curl --negotiate`
+- The Go publisher requires no `curl` or `klist` executable.
+- `kinit` is used to acquire or refresh a Kerberos ticket.
+- A Confluence instance that accepts Kerberos authentication.
+
+The Python package and its installation instructions below remain available separately; the Go publisher's runtime behavior described here does not imply that the Python publisher has been migrated.
 
 ## Installation
 
@@ -63,7 +64,7 @@ obsidian-publish-confluence note.md --space DEV --parent-id 987654
 obsidian-publish-confluence note.md --dry-run
 ```
 
-`--dry-run` converts the note, prints the intended action and attachment list, and skips Confluence API calls.
+`--dry-run` converts the note, prints the intended action and attachment list, and requires no Kerberos ticket, cache, or network access.
 
 The Confluence page URL is stored in the note frontmatter as `confluence_url`. An explicit `--page-url` takes precedence and is saved to the note after a successful publish.
 
@@ -77,11 +78,13 @@ notify_watchers: false
 
 ## Kerberos
 
-The CLI expects a valid Kerberos ticket:
+The Go publisher uses pure-Go SPNEGO and reads a MIT FILE credential cache. Set `KRB5CCNAME` to the cache path, or it uses `/tmp/krb5cc_<uid>` by default. Only FILE caches are supported. Use `kinit` to acquire or refresh the ticket; `klist` is not required.
 
 ```bash
 kinit YOUR_LOGIN@REALM.EXAMPLE
 ```
+
+Kerberos configuration is read from `KRB5_CONFIG` when set, otherwise `/etc/krb5.conf`. Publishing requires HTTPS, with Go's normal TLS certificate verification and proxy environment settings; insecure TLS is not enabled. The SPNEGO library does not validate Kerberos AP_REP mutual authentication, so TLS certificate validation provides server authentication.
 
 ## PlantUML
 

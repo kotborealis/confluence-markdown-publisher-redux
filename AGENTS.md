@@ -31,12 +31,15 @@ Main entrypoints:
 ## Confluence behavior
 
 - Auth mode is Kerberos-only.
+- The Go publisher uses pure-Go SPNEGO and reads MIT FILE credential caches from `KRB5CCNAME`, defaulting to `/tmp/krb5cc_<uid>`; only FILE caches are supported.
+- Users acquire or refresh tickets with `kinit`; the Go publisher does not require `curl` or `klist`.
+- Kerberos configuration comes from `KRB5_CONFIG` or `/etc/krb5.conf`.
+- Go publishing requires HTTPS; ordinary TLS verification and proxy environment behavior apply. The SPNEGO library does not validate Kerberos AP_REP, so TLS certificate validation provides server authentication. Do not enable insecure TLS.
 - Existing pages are updated only when `confluence_url` is in frontmatter or `--page-url` is provided.
 - If there is no page ID, the tool creates a new page instead of matching by title.
 - Attachments must be uploaded on both create and update.
-- For `curl` POST/PUT requests, JSON payload must be sent with `--data-binary @-`.
 - API errors should surface Confluence HTTP status and message instead of generic key errors.
-- `--dry-run` must not call Confluence or require Kerberos.
+- `--dry-run` must not call Confluence or require Kerberos, a credential cache, or network access.
 
 ## Obsidian behavior
 

@@ -1,7 +1,12 @@
 package publish
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,13 +16,12 @@ import (
 	"obsidian-publish-confluence/internal/convert"
 )
 
-func curlTarget(args []string) string {
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "http") {
-			return arg
-		}
-	}
-	return ""
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+func response(status int, body string) *http.Response {
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
 }
 
 func TestDryRunDoesNotInvokeHelpersOrWriteFrontmatter(t *testing.T) {
@@ -27,18 +31,11 @@ func TestDryRunDoesNotInvokeHelpersOrWriteFrontmatter(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
-	var calls []string
-	p.Run = func(string, []string, []byte) ([]byte, error) {
-		calls = append(calls, "helper")
-		return nil, nil
-	}
 	p.Info = func(string) {}
+	p.Client = doerFunc(func(*http.Request) (*http.Response, error) { t.Fatal("dry run made HTTP call"); return nil, nil })
 	got, err := p.Publish(note, "", "", true)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(calls) != 0 {
-		t.Fatalf("dry run invoked external helpers: %v", calls)
 	}
 	if got != "DRY-RUN" {
 		t.Fatalf("got %q", got)
@@ -49,22 +46,6 @@ func TestDryRunDoesNotInvokeHelpersOrWriteFrontmatter(t *testing.T) {
 	}
 	if string(content) != "# Hello\n" {
 		t.Fatalf("dry run modified note: %q", content)
-	}
-}
-
-func TestRunCommandCarriesEnvironmentAndStdin(t *testing.T) {
-	dir := t.TempDir()
-	script := filepath.Join(dir, "helper")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s:' \"$TEST_VALUE\"\ncat\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TEST_VALUE", "present")
-	out, err := runCommand(script, nil, []byte("payload"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(out) != "present:payload" {
-		t.Fatalf("got %q", out)
 	}
 }
 
@@ -85,24 +66,16 @@ func TestPageIDParsesBothURLForms(t *testing.T) {
 
 func TestSendUsesSingleContentPathAndNotifyQuery(t *testing.T) {
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
-	p.Run = func(name string, args []string, input []byte) ([]byte, error) {
-		if name != "curl" {
-			t.Fatalf("helper = %q, want curl", name)
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != "https://example.test/rest/api/content?notifyWatchers=false" || req.Method != http.MethodPost {
+			t.Fatalf("request = %s %s", req.Method, req.URL)
 		}
-		var target string
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "https://") {
-				target = arg
-			}
+		body, _ := io.ReadAll(req.Body)
+		if !strings.Contains(string(body), `"type":"page"`) {
+			t.Fatalf("unexpected request body: %s", body)
 		}
-		if target != "https://example.test/rest/api/content?notifyWatchers=false" {
-			t.Fatalf("request URL = %q", target)
-		}
-		if len(input) == 0 || !strings.Contains(string(input), `"type":"page"`) {
-			t.Fatalf("unexpected request body: %s", input)
-		}
-		return []byte(`{"id":"456"}`), nil
-	}
+		return response(200, `{"id":"456"}`), nil
+	})
 
 	if _, err := p.send("POST", notifyQuery("/content", false), map[string]string{"type": "page"}); err != nil {
 		t.Fatal(err)
@@ -118,19 +91,13 @@ func TestParseResponseSurfacesAPI400(t *testing.T) {
 
 func TestRequestCapturesHTTPStatusWithoutChangingBody(t *testing.T) {
 	p := New(Config{BaseURL: "https://example.test"})
-	p.Run = func(name string, args []string, input []byte) ([]byte, error) {
-		if name != "curl" || len(input) != 0 {
-			t.Fatalf("Run(%q, ..., %q)", name, input)
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != "https://example.test/endpoint" {
+			t.Fatalf("URL = %s", req.URL)
 		}
-		joined := strings.Join(args, " ")
-		for _, want := range []string{"-w \n%{http_code}", "--negotiate", "-u :", "https://example.test/endpoint"} {
-			if !strings.Contains(joined, want) {
-				t.Errorf("curl args %q missing %q", joined, want)
-			}
-		}
-		return []byte("{\"ok\":true}\n\n201"), nil
-	}
-	body, status, err := p.request([]string{"https://example.test/endpoint"}, nil)
+		return response(201, "{\"ok\":true}\n"), nil
+	})
+	body, status, err := p.request(http.MethodGet, "https://example.test/endpoint", nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,36 +145,49 @@ func TestUploadReplacesExistingAttachmentAfter400(t *testing.T) {
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
 	p.Info = func(string) {}
 	var calls []string
-	p.Run = func(name string, args []string, _ []byte) ([]byte, error) {
-		if name == "klist" {
-			return nil, nil
-		}
-		target := curlTarget(args)
-		calls = append(calls, target)
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		target := req.URL.RequestURI()
+		calls = append(calls, req.Method+" "+target)
 		switch {
-		case strings.Contains(target, "/child/attachment?filename="):
-			return []byte(`{"results":[{"id":"456"}]}`), nil
-		case strings.Contains(target, "/child/attachment"):
-			if strings.Contains(target, "?filename=") {
-				t.Fatalf("unexpected upload query: %s", target)
+		case req.Method == http.MethodGet && strings.Contains(target, "?filename="):
+			return response(200, `{"results":[{"id":"456"}]}`), nil
+		case req.Method == http.MethodPost && strings.Contains(target, "/child/attachment"):
+			if req.Header.Get("X-Atlassian-Token") != "no-check" {
+				t.Fatal("missing X-Atlassian-Token")
+			}
+			mediaType, params, _ := mime.ParseMediaType(req.Header.Get("Content-Type"))
+			if mediaType != "multipart/form-data" {
+				t.Fatalf("Content-Type = %q", mediaType)
+			}
+			reader := multipart.NewReader(req.Body, params["boundary"])
+			part, err := reader.NextPart()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if part.FormName() != "file" || part.FileName() != "image.png" {
+				t.Fatalf("multipart field/file = %q/%q", part.FormName(), part.FileName())
+			}
+			data, _ := io.ReadAll(part)
+			if string(data) != "data" {
+				t.Fatalf("attachment data = %q", data)
 			}
 			uploadCount := 0
 			for _, call := range calls {
-				if strings.Contains(call, "/child/attachment") && !strings.Contains(call, "?filename=") {
+				if strings.HasPrefix(call, "POST ") {
 					uploadCount++
 				}
 			}
 			if uploadCount == 1 {
-				return []byte("already exists\n400"), nil
+				return response(400, "already exists"), nil
 			}
-			return []byte("\n200"), nil
-		case strings.Contains(target, "/content/456"):
-			return []byte("\n204"), nil
+			return response(200, ""), nil
+		case req.Method == http.MethodDelete && strings.HasSuffix(target, "/content/456"):
+			return response(204, ""), nil
 		default:
-			t.Fatalf("unexpected curl target %q", target)
-			return nil, nil
+			t.Fatalf("unexpected request %s %s", req.Method, target)
+			return nil, errors.New("unexpected request")
 		}
-	}
+	})
 	if err := p.upload("123", []convert.Attachment{{Name: "image.png", Data: []byte("data")}}); err != nil {
 		t.Fatal(err)
 	}
@@ -219,12 +199,12 @@ func TestUploadReplacesExistingAttachmentAfter400(t *testing.T) {
 func TestUploadPropagatesAttachmentLookupError(t *testing.T) {
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
 	p.Info = func(string) {}
-	p.Run = func(_ string, args []string, _ []byte) ([]byte, error) {
-		if strings.Contains(args[len(args)-1], "?filename=") {
-			return []byte(`{"statusCode":500,"message":"lookup failed"}`), nil
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.Contains(req.URL.String(), "?filename=") {
+			return response(500, `{"statusCode":500,"message":"lookup failed"}`), nil
 		}
-		return []byte("bad request\n400"), nil
-	}
+		return response(400, "bad request"), nil
+	})
 	err := p.upload("123", []convert.Attachment{{Name: "image.png", Data: []byte("data")}})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("upload error = %v, want lookup HTTP 500", err)
@@ -257,23 +237,20 @@ func TestPublishStaleMappedPageCreatesReplacementAndSavesMapping(t *testing.T) {
 	}
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
 	p.Info = func(string) {}
-	p.Run = func(name string, args []string, _ []byte) ([]byte, error) {
-		if name == "klist" {
-			return nil, nil
-		}
-		target := curlTarget(args)
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		target := req.URL.String()
 		switch {
 		case strings.HasSuffix(target, "/content/123"):
-			return []byte("\n200"), nil // Parent-page authentication probe.
+			return response(200, ""), nil // Parent-page authentication probe.
 		case strings.Contains(target, "/content/999?expand=version"):
-			return []byte(`{"statusCode":404,"message":"missing"}`), nil
+			return response(404, `{"statusCode":404,"message":"missing"}`), nil
 		case strings.HasSuffix(target, "/rest/api/content"):
-			return []byte(`{"id":"321"}`), nil
+			return response(200, `{"id":"321"}`), nil
 		default:
-			t.Fatalf("unexpected curl args: %v", args)
-			return nil, nil
+			t.Fatalf("unexpected request: %s", target)
+			return nil, errors.New("unexpected request")
 		}
-	}
+	})
 	got, err := p.Publish(note, "", "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -290,6 +267,114 @@ func TestPublishStaleMappedPageCreatesReplacementAndSavesMapping(t *testing.T) {
 	}
 }
 
+func TestPublishCreatesPageWithDoerAndSavesMapping(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(note, []byte("---\nnotify_watchers: false\n---\n# Hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
+	p.Info = func(string) {}
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.Method == http.MethodGet && req.URL.RequestURI() == "/rest/api/content/123":
+			return response(http.StatusOK, ""), nil
+		case req.Method == http.MethodPost && req.URL.RequestURI() == "/rest/api/content?notifyWatchers=false":
+			var payload map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload["type"] != "page" || payload["title"] != "note" {
+				t.Fatalf("create payload = %#v", payload)
+			}
+			if got := obj(payload["space"])["key"]; got != "SYN" {
+				t.Errorf("space key = %#v, want SYN", got)
+			}
+			ancestors, ok := payload["ancestors"].([]any)
+			if !ok || len(ancestors) != 1 || obj(ancestors[0])["id"] != float64(123) {
+				t.Errorf("ancestors = %#v, want parent ID 123", payload["ancestors"])
+			}
+			storage := obj(obj(payload["body"])["storage"])
+			if storage["representation"] != "storage" || !strings.Contains(storage["value"].(string), "Hello") {
+				t.Errorf("create storage body = %#v", storage)
+			}
+			return response(http.StatusOK, `{"id":"456"}`), nil
+		default:
+			t.Fatalf("unexpected request: %s %s", req.Method, req.URL.RequestURI())
+			return nil, errors.New("unexpected request")
+		}
+	})
+
+	got, err := p.Publish(note, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantURL := "https://example.test/spaces/SYN/pages/456"
+	if got != wantURL {
+		t.Fatalf("published URL = %q, want %q", got, wantURL)
+	}
+	saved, err := os.ReadFile(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), `confluence_url: "`+wantURL+`"`) {
+		t.Fatalf("created-page mapping not saved: %s", saved)
+	}
+}
+
+func TestPublishUpdatesMappedPageWithDoerAndSavesMapping(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(note, []byte("---\nconfluence_url: https://example.test/pages/999\nnotify_watchers: false\n---\n# Updated\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
+	p.Info = func(string) {}
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.Method == http.MethodGet && req.URL.RequestURI() == "/rest/api/content/123":
+			return response(http.StatusOK, ""), nil
+		case req.Method == http.MethodGet && req.URL.RequestURI() == "/rest/api/content/999?expand=version":
+			return response(http.StatusOK, `{"title":"Existing title","version":{"number":4}}`), nil
+		case req.Method == http.MethodGet && req.URL.RequestURI() == "/rest/api/content/999?expand=body.storage":
+			return response(http.StatusOK, `{"body":{"storage":{"value":"<p>Old</p>","representation":"storage"}}}`), nil
+		case req.Method == http.MethodPut && req.URL.RequestURI() == "/rest/api/content/999?notifyWatchers=false":
+			var payload map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload["id"] != "999" || payload["type"] != "page" || payload["title"] != "Existing title" {
+				t.Errorf("update payload identity = %#v", payload)
+			}
+			if got := obj(payload["version"])["number"]; got != float64(5) {
+				t.Errorf("update version number = %#v, want 5", got)
+			}
+			storage := obj(obj(payload["body"])["storage"])
+			if storage["representation"] != "storage" || !strings.Contains(storage["value"].(string), "Updated") {
+				t.Errorf("update storage body = %#v", storage)
+			}
+			return response(http.StatusOK, `{"version":{"number":5}}`), nil
+		default:
+			t.Fatalf("unexpected request: %s %s", req.Method, req.URL.RequestURI())
+			return nil, errors.New("unexpected request")
+		}
+	})
+
+	got, err := p.Publish(note, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantURL := "https://example.test/spaces/SYN/pages/999"
+	if got != wantURL {
+		t.Fatalf("published URL = %q, want %q", got, wantURL)
+	}
+	saved, err := os.ReadFile(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), `confluence_url: "`+wantURL+`"`) {
+		t.Fatalf("updated-page mapping not saved: %s", saved)
+	}
+}
+
 func TestPublishDoesNotCreateOnNon404MappedPageError(t *testing.T) {
 	note := filepath.Join(t.TempDir(), "note.md")
 	if err := os.WriteFile(note, []byte("---\nconfluence_url: https://example.test/pages/999\n---\n# Hi\n"), 0600); err != nil {
@@ -297,20 +382,17 @@ func TestPublishDoesNotCreateOnNon404MappedPageError(t *testing.T) {
 	}
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
 	p.Info = func(string) {}
-	p.Run = func(name string, args []string, _ []byte) ([]byte, error) {
-		if name == "klist" {
-			return nil, nil
-		}
-		target := curlTarget(args)
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		target := req.URL.String()
 		if strings.Contains(target, "/content/999?expand=version") {
-			return []byte(`{"statusCode":500,"message":"unavailable"}`), nil
+			return response(500, `{"statusCode":500,"message":"unavailable"}`), nil
 		}
 		if strings.HasSuffix(target, "/content/123") {
-			return []byte("\n200"), nil
+			return response(200, ""), nil
 		}
-		t.Fatalf("unexpected request (would create page): %v", args)
-		return nil, nil
-	}
+		t.Fatalf("unexpected request (would create page): %s", target)
+		return nil, errors.New("unexpected request")
+	})
 	_, err := p.Publish(note, "", "", false)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("Publish error = %v, want HTTP 500", err)
@@ -320,23 +402,20 @@ func TestPublishDoesNotCreateOnNon404MappedPageError(t *testing.T) {
 func TestUpdateRequiresStorageBody(t *testing.T) {
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
 	p.Info = func(string) {}
-	p.Run = func(name string, args []string, _ []byte) ([]byte, error) {
-		if name == "klist" {
-			return nil, nil
-		}
-		target := curlTarget(args)
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		target := req.URL.String()
 		if strings.HasSuffix(target, "/content/123") {
-			return []byte("\n200"), nil
+			return response(200, ""), nil
 		}
 		switch {
 		case strings.Contains(target, "?expand=version"):
-			return []byte(`{"title":"Existing","version":{"number":1}}`), nil
+			return response(200, `{"title":"Existing","version":{"number":1}}`), nil
 		case strings.Contains(target, "?expand=body.storage"):
-			return []byte(`{"body":{"storage":{}}}`), nil
+			return response(200, `{"body":{"storage":{}}}`), nil
 		default:
 			return nil, errors.New("unexpected request")
 		}
-	}
+	})
 	note := filepath.Join(t.TempDir(), "note.md")
 	if err := os.WriteFile(note, []byte("---\nconfluence_url: https://example.test/pages/999\n---\n# Hi\n"), 0600); err != nil {
 		t.Fatal(err)
