@@ -22,7 +22,7 @@ Install from PyPI with Python 3.10 or newer:
 python -m pip install obsidian-publish-confluence
 ```
 
-The package installs a platform-specific wheel containing the Go CLI binary and a minimal Python console launcher. The Python wrapper is packaging glue only; publishing logic remains in Go. Wheels are provided for Linux amd64, macOS Intel amd64, macOS Apple Silicon arm64, and Windows amd64. These are `py3-none` wheels with a platform tag, not universal wheels. Other targets and source installs are not promised.
+The package installs a platform-specific wheel containing the Go CLI binary and a minimal Python console launcher. The Python wrapper is packaging glue only; publishing logic remains in Go. Wheels are provided for Linux amd64, macOS 13+ Intel amd64, macOS 13+ Apple Silicon arm64, and Windows amd64. These are `py3-none` wheels with a platform tag, not universal wheels. Other targets and source installs are not promised.
 
 Download the binary for your operating system and architecture from the project's [GitHub Releases](https://github.com/kotborealis/obsidian-publish-confluence/releases). Verify it against the `SHA256SUMS` file published with that release before running it.
 

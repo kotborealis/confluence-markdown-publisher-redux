@@ -23,12 +23,12 @@ jobs:
           - runner: macos-15-intel
             os: darwin
             arch: amd64
-            platform_tag: macosx_10_15_x86_64
+            platform_tag: macosx_13_0_x86_64
             suffix: darwin-amd64
           - runner: macos-26
             os: darwin
             arch: arm64
-            platform_tag: macosx_11_0_arm64
+            platform_tag: macosx_13_0_arm64
             suffix: darwin-arm64
           - runner: windows-latest
             os: windows
@@ -105,11 +105,14 @@ jobs:
               raise SystemExit("No macOS minimum deployment version found in Mach-O load commands")
           ')"
             python - "$min_os" "$PLATFORM_TAG" <<'PY'
-          import sys
+          import re, sys
           def version(value):
               return tuple(int(part) for part in value.split("."))
           actual = version(sys.argv[1])
-          required = (10, 15) if "10_15" in sys.argv[2] else (11, 0)
+          tag_version = re.search(r"macosx_(\d+)_(\d+)_", sys.argv[2])
+          if not tag_version:
+              raise SystemExit(f"Could not determine macOS minimum from wheel tag {sys.argv[2]}")
+          required = tuple(map(int, tag_version.groups()))
           if actual > required:
               raise SystemExit(f"Mach-O minOS {sys.argv[1]} exceeds wheel tag minimum {required}")
           PY

@@ -13,8 +13,8 @@ from setuptools.command.bdist_wheel import bdist_wheel
 
 PLATFORM_TAGS = {
     "manylinux_2_17_x86_64",
-    "macosx_10_15_x86_64",
-    "macosx_11_0_arm64",
+    "macosx_13_0_x86_64",
+    "macosx_13_0_arm64",
     "win_amd64",
 }
 

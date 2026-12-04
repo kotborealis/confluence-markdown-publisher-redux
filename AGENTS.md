@@ -24,7 +24,7 @@ Core packages are under `internal/`.
 - Versioning is derived from Git tags such as `v0.1.0`.
 - GitHub Releases provide binaries for Linux, macOS, and Windows, with checksums for downloaded artifacts.
 - Publishing a GitHub Release also publishes supported platform-specific wheels to PyPI through GitHub Actions Trusted Publishing; no API token is used. The one-time PyPI Trusted Publisher configuration must match this repository, `.github/workflows/publish.yml`, and the `pypi` environment.
-- PyPI wheels contain the Go CLI binary and a minimal Python console launcher (Python >=3.10); Python is packaging glue only and Go remains the implementation. Wheels use `py3-none` with a platform tag, not a universal tag, and are supported for Linux amd64, macOS Intel amd64, macOS Apple Silicon arm64, and Windows amd64. Do not promise other targets or source installs.
+- PyPI wheels contain the Go CLI binary and a minimal Python console launcher (Python >=3.10); Python is packaging glue only and Go remains the implementation. Wheels use `py3-none` with a platform tag, not a universal tag, and are supported for Linux amd64, macOS 13+ Intel amd64, macOS 13+ Apple Silicon arm64, and Windows amd64. Do not promise other targets or source installs.
 - The release workflow builds and smoke-tests each wheel with its bundled CLI binary before publishing. For a local wheel build, set `OPC_BINARY` to an absolute path, `OPC_VERSION` to a PEP 440 version, and `OPC_PLATFORM_TAG` to a supported platform tag; then run `python -m build --wheel --outdir dist/wheels`. This produces wheels only, not an sdist.
 - GitHub Releases' direct binaries and published SHA256 checksums remain an alternative installation route.
 
