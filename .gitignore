@@ -1,5 +1,8 @@
 build/
 dist/
+__pycache__/
+*.py[cod]
+*.egg-info/
 /coverage.out
 /coverage.html
 *.test

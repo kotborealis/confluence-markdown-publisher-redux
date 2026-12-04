@@ -16,6 +16,14 @@ Release binaries are available for Linux, macOS, and Windows.
 
 ## Install
 
+Install from PyPI with Python 3.10 or newer:
+
+```bash
+python -m pip install obsidian-publish-confluence
+```
+
+The package installs a platform-specific wheel containing the Go CLI binary and a minimal Python console launcher. The Python wrapper is packaging glue only; publishing logic remains in Go. Wheels are provided for Linux amd64, macOS Intel amd64, macOS Apple Silicon arm64, and Windows amd64. These are `py3-none` wheels with a platform tag, not universal wheels. Other targets and source installs are not promised.
+
 Download the binary for your operating system and architecture from the project's [GitHub Releases](https://github.com/kotborealis/obsidian-publish-confluence/releases). Verify it against the `SHA256SUMS` file published with that release before running it.
 
 To build or install from source (Go 1.20 or newer):
@@ -68,4 +76,6 @@ Publishing requires HTTPS with normal TLS certificate verification; insecure TLS
 
 ## Releases
 
-Version numbers are derived from Git tags such as `v0.1.0`. Published GitHub Releases provide downloadable Linux, macOS, and Windows binaries and checksums; download the matching asset and verify its checksum before use.
+Version numbers are derived from Git tags such as `v0.1.0`. Publishing a GitHub Release also uploads the supported platform-specific wheels to PyPI using GitHub Actions Trusted Publishing; no PyPI API token is used. The one-time PyPI Trusted Publisher configuration must match this repository, the workflow filename `.github/workflows/publish.yml`, and the `pypi` environment.
+
+GitHub Releases continue to provide downloadable Linux, macOS, and Windows binaries and checksums. Direct binary download with SHA256 verification is an alternative to installing from PyPI.

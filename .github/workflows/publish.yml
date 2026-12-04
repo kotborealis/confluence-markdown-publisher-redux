@@ -1,0 +1,206 @@
+name: publish
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}/${{ matrix.arch }} wheel
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            os: linux
+            arch: amd64
+            platform_tag: manylinux_2_17_x86_64
+            suffix: linux-amd64
+          - runner: macos-15-intel
+            os: darwin
+            arch: amd64
+            platform_tag: macosx_10_15_x86_64
+            suffix: darwin-amd64
+          - runner: macos-26
+            os: darwin
+            arch: arm64
+            platform_tag: macosx_11_0_arm64
+            suffix: darwin-arm64
+          - runner: windows-latest
+            os: windows
+            arch: amd64
+            platform_tag: win_amd64
+            suffix: windows-amd64
+    steps:
+      - name: Validate release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $RELEASE_TAG (expected vMAJOR.MINOR.PATCH)" >&2
+            exit 1
+          fi
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build binary and wheel
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          PLATFORM_TAG: ${{ matrix.platform_tag }}
+          TARGET_SUFFIX: ${{ matrix.suffix }}
+          CGO_ENABLED: "0"
+          GO111MODULE: "on"
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          mkdir -p dist/bin dist/wheels
+          binary="dist/bin/obsidian-publish-confluence-${RELEASE_TAG}-${TARGET_SUFFIX}"
+          if [[ "$GOOS" == "windows" ]]; then
+            binary="${binary}.exe"
+          fi
+          go build -trimpath -ldflags="-s -w" -o "$binary" ./cmd/obsidian-publish-confluence
+
+          if [[ "$GOOS" == "linux" ]]; then
+            if readelf -l "$binary" | grep -q 'INTERP'; then
+              echo "Linux binary has an ELF interpreter and is not fully static" >&2
+              exit 1
+            fi
+            if readelf -d "$binary" 2>&1 | grep -q 'NEEDED'; then
+              echo "Linux binary has dynamic dependencies" >&2
+              exit 1
+            fi
+          fi
+
+          if [[ "$GOOS" == "darwin" ]]; then
+            min_os="$(otool -l "$binary" | python -c '
+          import re, sys
+          lines = sys.stdin.read().splitlines()
+          for i, line in enumerate(lines):
+              if "LC_BUILD_VERSION" in line:
+                  print(next(re.search(r"\bminos\s+([0-9.]+)", x).group(1) for x in lines[i:i+10] if re.search(r"\bminos\s+([0-9.]+)", x)))
+                  break
+              if "LC_VERSION_MIN_MACOSX" in line:
+                  print(next(re.search(r"\bversion\s+([0-9.]+)", x).group(1) for x in lines[i:i+10] if re.search(r"\bversion\s+([0-9.]+)", x)))
+                  break
+          else:
+              raise SystemExit("No macOS minimum deployment version found in Mach-O load commands")
+          ')"
+            python - "$min_os" "$PLATFORM_TAG" <<'PY'
+          import sys
+          def version(value):
+              return tuple(int(part) for part in value.split("."))
+          actual = version(sys.argv[1])
+          required = (10, 15) if "10_15" in sys.argv[2] else (11, 0)
+          if actual > required:
+              raise SystemExit(f"Mach-O minOS {sys.argv[1]} exceeds wheel tag minimum {required}")
+          PY
+          fi
+
+          if [[ "$GOOS" == "windows" ]]; then
+            export OPC_BINARY="$(cygpath -w "$PWD/$binary")"
+          else
+            export OPC_BINARY="$PWD/$binary"
+          fi
+          export OPC_VERSION="$version"
+          export OPC_PLATFORM_TAG="$PLATFORM_TAG"
+          python -m pip install --upgrade build twine
+          python -m build --wheel --outdir dist/wheels
+          python -m twine check dist/wheels/*.whl
+
+          python -m venv .venv
+          if [[ "$GOOS" == "windows" ]]; then
+            .venv/Scripts/python.exe -m pip install dist/wheels/*.whl
+            .venv/Scripts/obsidian-publish-confluence.exe --help
+          else
+            .venv/bin/python -m pip install dist/wheels/*.whl
+            .venv/bin/obsidian-publish-confluence --help
+          fi
+
+      - name: Upload raw binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-binary-${{ matrix.suffix }}
+          path: dist/bin/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-wheel-${{ matrix.suffix }}
+          path: dist/wheels/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  upload-release-assets:
+    name: Upload binaries and wheels to GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download raw binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-binary-*
+          path: dist/bin
+          merge-multiple: true
+
+      - name: Download wheel artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-wheel-*
+          path: dist/wheels
+          merge-multiple: true
+
+      - name: Generate binary checksums
+        run: |
+          cd dist/bin
+          sha256sum * > ../SHA256SUMS
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$RELEASE_TAG" dist/bin/* dist/wheels/*.whl dist/SHA256SUMS --repo "$GH_REPO"
+
+  publish-pypi:
+    name: Publish wheels to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download wheel artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-wheel-*
+          path: dist/wheels
+          merge-multiple: true
+
+      - name: Publish wheels
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/wheels
