@@ -60,6 +60,7 @@ func TestConvertFullFeatureIntegrationFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body := strings.ReplaceAll(result.Body, "\r\n", "\n")
 	for _, want := range []string{
 		"<h1>Integration heading</h1>",
 		`ac:name="plantuml"`,
@@ -71,7 +72,7 @@ func TestConvertFullFeatureIntegrationFixture(t *testing.T) {
 		"📎 Оригинальный .canvas",
 		`print(&quot;ordinary code remains code&quot;)`,
 	} {
-		if !strings.Contains(result.Body, want) {
+		if !strings.Contains(body, want) {
 			t.Errorf("converted body missing %q:\n%s", want, result.Body)
 		}
 	}
