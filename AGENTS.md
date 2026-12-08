@@ -34,7 +34,7 @@ Core packages are under `internal/`.
 - `auto` uses Windows SSPI with current logged-in domain credentials or a MIT FILE cache on Linux/macOS.
 - Windows `sspi` uses the Kerberos SSP, not generic Negotiate with NTLM fallback. No `kinit` is needed for current-logon domain SSO, but a live exchange requires a domain-enabled Windows host.
 - FILE-cache mode uses `KRB5CCNAME`; on Linux/macOS users obtain tickets externally with `kinit`. `KRB5_CONFIG` selects configuration, otherwise `/etc/krb5.conf` is used. Windows `ccache` requires both `KRB5CCNAME` and `KRB5_CONFIG` explicitly.
-- HTTPS and ordinary TLS certificate verification are mandatory. SSPI validates AP_REP mutual authentication; Go `gokrb5` FILE-cache mode does not and relies on TLS endpoint authentication.
+- HTTPS and ordinary TLS certificate verification are mandatory. Windows SSPI does not validate AP_REP mutual authentication and relies on TLS endpoint authentication; Go `gokrb5` FILE-cache mode also relies on TLS endpoint authentication.
 - Existing pages are updated only when `confluence_url` is in frontmatter or `--page-url` is provided. Without a page ID, create a new page rather than matching by title.
 - Upload attachments on both create and update. Surface Confluence HTTP status and message for API errors.
 - `--dry-run` must not call Confluence or require Kerberos, a cache, or network access.

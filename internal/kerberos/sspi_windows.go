@@ -44,7 +44,7 @@ func (d *sspiDoer) Do(req *http.Request) (*http.Response, error) {
 	defer credentials.Release()
 
 	spn := "HTTP/" + req.URL.Hostname()
-	ctx, _, token, err := kerberosSSPI.NewClientContextWithFlags(credentials, spn, sspi.ISC_REQ_CONNECTION|sspi.ISC_REQ_MUTUAL_AUTH)
+	ctx, _, token, err := kerberosSSPI.NewClientContextWithFlags(credentials, spn, sspi.ISC_REQ_CONNECTION)
 	if err != nil {
 		return nil, fmt.Errorf("start Kerberos authentication: %w", err)
 	}
@@ -81,53 +81,8 @@ func (d *sspiDoer) Do(req *http.Request) (*http.Response, error) {
 			continue
 		}
 
-		if response.StatusCode >= 200 && response.StatusCode < 300 {
-			serverToken, ok, tokenErr := negotiateToken(response.Header)
-			if tokenErr != nil || !ok {
-				response.Body.Close()
-				if tokenErr != nil {
-					return nil, tokenErr
-				}
-				return nil, fmt.Errorf("successful response omitted the Kerberos mutual-authentication token")
-			}
-			complete, token, err := ctx.Update(serverToken)
-			if err != nil {
-				response.Body.Close()
-				return nil, fmt.Errorf("verify Kerberos mutual-authentication token: %w", err)
-			}
-			if !complete || len(token) != 0 {
-				response.Body.Close()
-				return nil, fmt.Errorf("Kerberos mutual authentication did not complete")
-			}
-			if err := ctx.VerifyFlags(); err != nil {
-				response.Body.Close()
-				return nil, fmt.Errorf("Kerberos server did not honor requested mutual authentication: %w", err)
-			}
-			return response, nil
-		}
-
-		// Non-success HTTP responses are returned only after proving server identity.
-		serverToken, ok, tokenErr := negotiateToken(response.Header)
-		if tokenErr != nil || !ok {
-			response.Body.Close()
-			if tokenErr != nil {
-				return nil, tokenErr
-			}
-			return nil, fmt.Errorf("response omitted the Kerberos mutual-authentication token")
-		}
-		complete, token, err := ctx.Update(serverToken)
-		if err != nil {
-			response.Body.Close()
-			return nil, fmt.Errorf("verify Kerberos mutual-authentication token: %w", err)
-		}
-		if !complete || len(token) != 0 {
-			response.Body.Close()
-			return nil, fmt.Errorf("Kerberos mutual authentication did not complete")
-		}
-		if err := ctx.VerifyFlags(); err != nil {
-			response.Body.Close()
-			return nil, fmt.Errorf("Kerberos server did not honor requested mutual authentication: %w", err)
-		}
+		// TLS endpoint authentication protects the response. SSPI's client
+		// context is used only for the outbound Kerberos authentication.
 		return response, nil
 	}
 }

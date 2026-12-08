@@ -65,7 +65,7 @@ Authentication is Kerberos-only. Choose `auto`, `sspi`, or `ccache` using `--aut
 - `ccache` uses a MIT FILE cache. On Linux and macOS, `KRB5CCNAME` selects the cache (Linux defaults to `/tmp/krb5cc_<uid>`); obtain or refresh tickets externally with `kinit`. Kerberos configuration comes from `KRB5_CONFIG`, otherwise `/etc/krb5.conf`.
 - On Windows, `ccache` requires both `KRB5CCNAME` and `KRB5_CONFIG` to be set explicitly.
 
-Publishing requires HTTPS with normal TLS certificate verification; insecure TLS is not supported. Windows SSPI validates Kerberos AP_REP mutual authentication. The Go `gokrb5` FILE-cache mode does not validate AP_REP and relies on TLS endpoint authentication. CI builds and unit tests do not validate a live SSPI exchange; that requires testing on a domain-enabled Windows host.
+Publishing requires HTTPS with normal TLS certificate verification; insecure TLS is not supported. Windows SSPI does not validate Kerberos AP_REP mutual authentication and relies on TLS endpoint authentication, as does the Go `gokrb5` FILE-cache mode. CI builds and unit tests do not validate a live SSPI exchange; that requires testing on a domain-enabled Windows host.
 
 ## Notes
 
