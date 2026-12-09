@@ -1,5 +1,7 @@
 # Confluence Markdown Publisher Redux
 
+<img src="assets/logo.png" alt="Confluence Markdown Publisher Redux" width="180">
+
 Publish the active Markdown note in Obsidian to a Confluence Data Center or Server space. The Obsidian desktop plugin downloads and runs the matching publisher for your computer.
 
 ## Features
