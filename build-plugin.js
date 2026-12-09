@@ -5,6 +5,7 @@ const fs = require('fs');
 
 fs.mkdirSync('dist/plugin', { recursive: true });
 fs.copyFileSync('obsidian-plugin/styles.css', 'dist/plugin/styles.css');
+fs.copyFileSync('manifest.json', 'dist/plugin/manifest.json');
 
 esbuild.buildSync({
   entryPoints: ['obsidian-plugin/main.js'],

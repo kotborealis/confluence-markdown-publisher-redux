@@ -1,4 +1,4 @@
-const { Plugin, PluginSettingTab, Setting, Notice, Modal } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Notice, Modal, FileSystemAdapter } = require('obsidian');
 const updater = require('./updater');
 const publisher = require('./publisher');
 
@@ -29,6 +29,11 @@ class ConfluencePublishPlugin extends Plugin {
     if (this.settings.autoCheckUpdates) void this.checkForUpdate(false);
   }
 
+  onunload() {
+    // Commands and setting tabs are registered through Plugin APIs, which Obsidian
+    // disposes automatically; this plugin owns no persistent event subscriptions.
+  }
+
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
   }
@@ -51,7 +56,13 @@ class ConfluencePublishPlugin extends Plugin {
       return;
     }
 
-    const absolutePath = this.app.vault.adapter.getFullPath(file.path);
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof FileSystemAdapter)) {
+      new Notice('Publishing requires a local filesystem vault. This vault adapter is not supported.');
+      return;
+    }
+    // FileSystemAdapter.getFullPath preserves the real local path required by the CLI.
+    const absolutePath = adapter.getFullPath(file.path);
     const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
     const pageUrl = typeof frontmatter.confluence_url === 'string' ? frontmatter.confluence_url.trim() : '';
     const modal = new PublishModal(this.app, {
@@ -141,8 +152,8 @@ class PublishModal extends Modal {
     contentEl.empty();
     contentEl.addClass('opc-publish-modal');
     const body = contentEl.createDiv({ cls: 'opc-publish-body' });
-    const heading = body.createEl('h2', { text: 'Publishing to Confluence' });
-    heading.addClass('opc-publish-heading');
+    const heading = new Setting(body).setName('Publishing to Confluence').setHeading();
+    heading.settingEl.addClass('opc-publish-heading');
     const { file, baseUrl, space, parentId, authMode, pageUrl } = this.details;
     const summary = body.createDiv({ cls: 'opc-publish-summary' });
     const row = (label, value) => {
@@ -246,7 +257,8 @@ class ConfluenceSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl('h2', { text: 'Confluence Markdown Publisher Redux' });
+    new Setting(containerEl).setName('Confluence Markdown Publisher Redux').setHeading()
+      .settingEl.addClass('opc-settings-heading');
     containerEl.createEl('p', { text: 'Choose where notes are published and how the publisher signs in.' });
 
     new Setting(containerEl).setName('Authentication mode')

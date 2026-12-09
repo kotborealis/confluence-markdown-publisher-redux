@@ -28,6 +28,17 @@ jobs:
         run: |
           npm run build
           test -f dist/plugin/main.js
+          test -f dist/plugin/styles.css
+          test -f dist/plugin/manifest.json
+
+      - name: Lint built Obsidian plugin
+        uses: kodaskills/oplint-action@v1
+        with:
+          path: dist/plugin
+          summary: true
+
+      - name: Run plugin tests
+        run: |
           npm test
 
   go-test:

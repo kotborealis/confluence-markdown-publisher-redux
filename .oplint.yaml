@@ -1,0 +1,8 @@
+# OPLint API001 is disabled because this desktop-only plugin must pass the
+# original note's absolute filesystem path to its CLI. The code guards
+# FileSystemAdapter and uses its documented public getFullPath() method;
+# Vault has no equivalent API that preserves the original file context.
+rules:
+  enabled: all
+  disabled:
+    - API001

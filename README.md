@@ -31,7 +31,14 @@ Other operating systems and architectures are not supported.
 
 After approval for the Community plugins directory, install and enable **Confluence Markdown Publisher Redux** from Obsidian's **Community plugins** browser.
 
-For local testing, run `npm ci` from the repository root, then run `npm run build`. Copy the generated `dist/plugin/main.js`, `dist/plugin/styles.css`, and root `manifest.json` into a folder named `confluence-markdown-publisher-redux` under your vault's `.obsidian/plugins/` directory, then enable it under **Settings → Community plugins**. Restart Obsidian if needed.
+For local testing, run `npm ci` from the repository root, then run `npm run build`. Copy the complete generated plugin package into your vault's `.obsidian/plugins/confluence-markdown-publisher-redux/` folder:
+
+```sh
+mkdir -p "/path/to/vault/.obsidian/plugins/confluence-markdown-publisher-redux"
+cp dist/plugin/* "/path/to/vault/.obsidian/plugins/confluence-markdown-publisher-redux/"
+```
+
+Then enable it under **Settings → Community plugins**. Restart Obsidian if needed.
 
 1. Open **Settings → Community plugins → Confluence Markdown Publisher Redux**.
 2. Set the Confluence connection details and authentication mode.

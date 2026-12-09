@@ -39,12 +39,12 @@
   padding: clamp(0.85rem, 4vw, 1.8rem);
 }
 
-.opc-publish-modal h2 {
+.opc-publish-heading {
   margin-bottom: 1.1rem;
   letter-spacing: -0.025em;
 }
 
-.opc-publish-heading::before {
+.opc-publish-heading .setting-item-name::before {
   content: "";
   display: block;
   width: 2.4rem;
@@ -52,6 +52,10 @@
   margin-bottom: 0.8rem;
   border-radius: 99px;
   background: var(--interactive-accent);
+}
+
+.opc-settings-heading {
+  margin-bottom: 0.5rem;
 }
 
 .opc-publish-summary {
