@@ -8,7 +8,17 @@ Publish the active Markdown note in Obsidian to a Confluence Data Center or Serv
 - Authenticate with Kerberos (automatic, Windows domain login, or credential cache), username and password, or a Confluence Data Center personal access token.
 - Convert Obsidian-flavored Markdown, local images, and Canvas embeds; upload attachments when creating or updating pages.
 - Convert checkbox lists, code fences, PlantUML, and table-of-contents fences to Confluence content and macros.
-- Keep the publisher executable outside your vault.
+- Preserve existing inline comments when updating an associated page.
+
+## How content appears in Confluence
+
+- Local image embeds are uploaded and shown on the page.
+- Canvas embeds appear as an image linked to the original Canvas.
+- Put PlantUML diagrams in a `plantuml` or `puml` fenced block.
+- Add a table of contents with a `table-of-contents` fenced block.
+- Markdown checkboxes (`[ ]` and `[x]`) become incomplete and complete tasks.
+
+When updating an associated page, existing inline comments are preserved. Comments are not copied when creating a new page.
 
 ## Requirements
 
