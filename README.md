@@ -22,6 +22,12 @@ Publish the active Markdown note in Obsidian to a Confluence Data Center or Serv
 
 When updating an associated page, existing inline comments are preserved. Comments are not copied when creating a new page.
 
+### Before and after
+
+| Obsidian source | Published in Confluence |
+| --- | --- |
+| <img src="assets/source.jpg" alt="Source image in an Obsidian note" width="320"> | <img src="assets/published-result.jpg" alt="Image published on a Confluence page" width="320"> |
+
 ## Requirements
 
 - Obsidian **desktop** (mobile is not supported).
