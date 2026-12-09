@@ -39,6 +39,8 @@ Other operating systems and architectures are not supported.
 
 ## Settings
 
+![Obsidian plugin settings](assets/settings.jpg)
+
 - **Authentication mode**: `auto`, `sspi`, `ccache`, `basic`, or `pat`.
   - `auto` (default) selects the platform-appropriate Kerberos method.
   - `sspi` uses the current Windows domain login; it requires a domain-enabled Windows host for a live exchange.
