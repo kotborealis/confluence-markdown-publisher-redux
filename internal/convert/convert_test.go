@@ -116,7 +116,8 @@ func TestConvertLanguageFenceAndDeduplicatedEmbed(t *testing.T) {
 
 func TestConvertFencedCodePreservesOriginalSource(t *testing.T) {
 	note := filepath.Join(t.TempDir(), "note.md")
-	if err := os.WriteFile(note, []byte("```go\nprint(\"ordinary code remains code\")\nprint(\"&gt;\")\n```\n"), 0600); err != nil {
+	source := "```go\nprint(\"ordinary code remains code\")\nprint(\"&gt;\")\n```\n"
+	if err := os.WriteFile(note, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,13 +125,60 @@ func TestConvertFencedCodePreservesOriginalSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := `<ac:plain-text-body><![CDATA[print("ordinary code remains code")
+print("&gt;")
+]]></ac:plain-text-body>`
+	if !strings.Contains(r.Body, want) {
+		t.Fatalf("code macro did not preserve exact fenced source:\n%s", r.Body)
+	}
 	for _, want := range []string{`print("ordinary code remains code")`, `print("&gt;")`} {
 		if !strings.Contains(r.Body, want) {
 			t.Fatalf("body missing original source %q:\n%s", want, r.Body)
 		}
 	}
-	if strings.Contains(r.Body, `&amp;gt;`) {
+	if strings.Contains(r.Body, `&amp;gt;`) || strings.Contains(r.Body, `&quot;`) {
 		t.Fatalf("literal entity was unexpectedly escaped or unescaped twice:\n%s", r.Body)
+	}
+}
+
+func TestConvertPlantUMLPreservesOperatorsAndQuotes(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "plantuml.md")
+	source := "```plantuml\nRootfsDescription \"1\" *-- \"2..*\" RootfsPartition : partitions\n```\n"
+	if err := os.WriteFile(note, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := Convert(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<ac:plain-text-body><![CDATA[RootfsDescription "1" *-- "2..*" RootfsPartition : partitions
+]]></ac:plain-text-body>`
+	if !strings.Contains(r.Body, want) {
+		t.Fatalf("PlantUML macro did not preserve exact source:\n%s", r.Body)
+	}
+	if strings.Contains(r.Body, `<em>`) || strings.Contains(r.Body, `&quot;`) {
+		t.Fatalf("PlantUML source was parsed as Markdown or HTML-escaped:\n%s", r.Body)
+	}
+}
+
+func TestConvertFencedSourceSplitsCDATAEndSafely(t *testing.T) {
+	for _, language := range []string{"text", "plantuml"} {
+		t.Run(language, func(t *testing.T) {
+			note := filepath.Join(t.TempDir(), "cdata.md")
+			source := "```" + language + "\nleft ]]> right\n```\n"
+			if err := os.WriteFile(note, []byte(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			r, err := Convert(note)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `left ]]]]><![CDATA[> right`
+			if !strings.Contains(r.Body, want) {
+				t.Fatalf("CDATA terminator was not safely split:\n%s", r.Body)
+			}
+		})
 	}
 }
 

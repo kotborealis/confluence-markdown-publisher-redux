@@ -44,7 +44,9 @@ var tocFence = regexp.MustCompile("(?is)```table-of-contents\\s*\\n.*?```")
 var frontmatter = regexp.MustCompile(`(?s)\A(?:\x{feff})?---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\z)`)
 var markdownImage = regexp.MustCompile(`<img\b[^>]*\bsrc="([^"]+)"[^>]*>`)
 
-const plantUMLNewline = "OPC_PLANT_NEWLINE"
+func cdataSafe(value string) string {
+	return strings.ReplaceAll(value, "]]>", "]]]]><![CDATA[>")
+}
 
 func renderMarkdown(text string) string {
 	var rendered bytes.Buffer
@@ -621,17 +623,19 @@ func Convert(notePath string) (Result, error) {
 		return Result{}, canvasErr
 	}
 	count := 0
+	plantSource := map[int]string{}
 	text = fence.ReplaceAllStringFunc(text, func(m string) string {
 		sub := fence.FindStringSubmatch(m)
-		code := strings.TrimSpace(sub[2])
-		if code == "" {
+		source := strings.TrimPrefix(sub[2], "\r\n")
+		source = strings.TrimPrefix(source, "\n")
+		source = strings.TrimSuffix(source, "\r\n")
+		source = strings.TrimSuffix(source, "\n")
+		if strings.TrimSpace(source) == "" {
 			return ""
 		}
 		count++
-		code = strings.ReplaceAll(code, "]]> ", "]]]]><![CDATA[> ")
-		code = strings.ReplaceAll(code, "]]>", "]]]]><![CDATA[>")
-		code = strings.ReplaceAll(code, "\n", plantUMLNewline)
-		return "\n\nOPC_PLANT_" + strconv.Itoa(count) + "_" + html.EscapeString(code) + "\n\n"
+		plantSource[count] = source
+		return "\n\nOPC_PLANT_" + strconv.Itoa(count) + "_\n\n"
 	})
 	text = tocFence.ReplaceAllString(text, "\n\nOPC_TOC_MACRO\n\n")
 	body := renderMarkdown(text)
@@ -662,14 +666,13 @@ func Convert(notePath string) (Result, error) {
 		if len(class) > 1 {
 			lang = `<ac:parameter ac:name="language">` + html.EscapeString(class[1]) + `</ac:parameter>`
 		}
-		code = strings.ReplaceAll(code, "]]>", "]]]]><![CDATA[>")
+		code = cdataSafe(code)
 		return `<ac:structured-macro ac:name="code" ac:schema-version="1">` + lang + `<ac:plain-text-body><![CDATA[` + code + `]]></ac:plain-text-body></ac:structured-macro>`
 	})
 	for i := 1; i <= count; i++ {
 		pat := regexp.MustCompile(`<p>OPC_PLANT_` + strconv.Itoa(i) + `_(.*?)</p>`)
-		body = pat.ReplaceAllStringFunc(body, func(match string) string {
-			parts := pat.FindStringSubmatch(match)
-			code := strings.ReplaceAll(html.UnescapeString(parts[1]), plantUMLNewline, "\n")
+		body = pat.ReplaceAllStringFunc(body, func(string) string {
+			code := cdataSafe(plantSource[i])
 			return `<ac:structured-macro ac:name="plantuml" ac:schema-version="1" ac:macro-id="` + taskUUID(0) + `"><ac:parameter ac:name="atlassian-macro-output-type">INLINE</ac:parameter><ac:plain-text-body><![CDATA[` + code + "\n" + `]]></ac:plain-text-body></ac:structured-macro>`
 		})
 	}
