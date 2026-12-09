@@ -47,7 +47,7 @@ func run(args []string) int {
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: obsidian-publish-confluence [options] file")
-		fmt.Fprintln(os.Stderr, "Publish Obsidian Markdown to Confluence over Kerberos")
+		fmt.Fprintln(os.Stderr, "Publish Obsidian Markdown to Confluence")
 		fs.PrintDefaults()
 	}
 	title := fs.String("title", "", "Page title")
@@ -55,7 +55,7 @@ func run(args []string) int {
 	space := fs.String("space", "", "Confluence space key")
 	parent := fs.String("parent-id", "", "Parent page ID")
 	base := fs.String("base-url", "", "Confluence base URL")
-	authMode := fs.String("auth-mode", "", "Authentication mode: auto, sspi, or ccache")
+	authMode := fs.String("auth-mode", "", "Authentication mode: auto, sspi, ccache, basic, or pat")
 	dry := fs.Bool("dry-run", false, "Convert and show actions without publishing")
 	if err := fs.Parse(flagsBeforeArguments(args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -76,7 +76,7 @@ func run(args []string) int {
 	})
 	if authModeSet {
 		if *authMode == "" {
-			fmt.Fprintln(os.Stderr, `ERROR: Invalid auth mode "": expected auto, sspi, or ccache`)
+			fmt.Fprintln(os.Stderr, `ERROR: Invalid auth mode "": expected auto, sspi, ccache, basic, or pat`)
 			return 1
 		}
 		cfg.AuthMode = *authMode

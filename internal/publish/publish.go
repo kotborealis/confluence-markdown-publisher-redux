@@ -38,11 +38,14 @@ type Config struct {
 	Space    string
 	ParentID string
 	AuthMode string
+	Username string
+	Password string
+	APIToken string
 }
 
 func validAuthMode(mode string) bool {
 	switch mode {
-	case "auto", "sspi", "ccache":
+	case "auto", "sspi", "ccache", "basic", "pat":
 		return true
 	default:
 		return false
@@ -341,6 +344,9 @@ func ConfigFromEnv() Config {
 		Space:    os.Getenv(envPrefix + "_SPACE"),
 		ParentID: os.Getenv(envPrefix + "_PARENT_ID"),
 		AuthMode: authMode,
+		Username: os.Getenv(envPrefix + "_USERNAME"),
+		Password: os.Getenv(envPrefix + "_PASSWORD"),
+		APIToken: os.Getenv(envPrefix + "_API_TOKEN"),
 	}
 }
 
@@ -352,6 +358,10 @@ type Publisher struct {
 	Config Config
 	Client Doer
 	Info   func(string)
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 func New(config Config) *Publisher {
@@ -398,6 +408,12 @@ func (p *Publisher) request(method, target string, input []byte, contentType str
 		for _, value := range values {
 			req.Header.Add(key, value)
 		}
+	}
+	switch p.Config.AuthMode {
+	case "basic":
+		req.SetBasicAuth(p.Config.Username, p.Config.Password)
+	case "pat":
+		req.Header.Set("Authorization", "Bearer "+p.Config.APIToken)
 	}
 	resp, err := p.Client.Do(req)
 	if err != nil {
@@ -631,21 +647,44 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 		return "DRY-RUN", nil
 	}
 	if !validAuthMode(p.Config.AuthMode) {
-		return "", fmt.Errorf("Invalid auth mode %q: expected auto, sspi, or ccache", p.Config.AuthMode)
+		return "", fmt.Errorf("Invalid auth mode %q: expected auto, sspi, ccache, basic, or pat", p.Config.AuthMode)
+	}
+	if p.Config.AuthMode == "basic" || p.Config.AuthMode == "pat" {
+		base, err := url.Parse(p.Config.BaseURL)
+		if err != nil || base.Scheme != "https" || base.Host == "" {
+			return "", errors.New("Credential authentication requires an HTTPS base URL")
+		}
+		if p.Config.AuthMode == "basic" {
+			if strings.TrimSpace(p.Config.Username) == "" || strings.Contains(p.Config.Username, ":") || p.Config.Password == "" {
+				return "", fmt.Errorf("Set valid %s_USERNAME and %s_PASSWORD for basic authentication", envPrefix, envPrefix)
+			}
+		} else if strings.TrimSpace(p.Config.APIToken) == "" {
+			return "", fmt.Errorf("Set %s_API_TOKEN for PAT authentication", envPrefix)
+		}
 	}
 	if p.Client == nil {
-		client, err := kerberos.NewClient(p.Config.BaseURL, p.Config.AuthMode)
-		if err != nil {
-			return "", err
+		switch p.Config.AuthMode {
+		case "basic", "pat":
+			p.Client = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) > 0 && !sameOrigin(via[0].URL, req.URL) {
+					return errors.New("Cross-origin redirects are not allowed with credential authentication")
+				}
+				return nil
+			}}
+		default:
+			client, err := kerberos.NewClient(p.Config.BaseURL, p.Config.AuthMode)
+			if err != nil {
+				return "", err
+			}
+			p.Client = client
 		}
-		p.Client = client
 	}
 	_, status, e := p.request(http.MethodGet, p.apiURL()+"/content/"+p.Config.ParentID, nil, "", nil)
 	if e != nil {
 		return "", e
 	}
 	if status != 200 {
-		return "", fmt.Errorf("Cannot authenticate to Confluence (HTTP %d). Check Kerberos ticket and config.", status)
+		return "", fmt.Errorf("Cannot authenticate to Confluence with auth mode %q (HTTP %d). Check credentials and configuration.", p.Config.AuthMode, status)
 	}
 	if id != "" {
 		p.say("Found existing page ID: " + id + " (updating...)")
