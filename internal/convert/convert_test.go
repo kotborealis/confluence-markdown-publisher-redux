@@ -114,9 +114,9 @@ func TestConvertLanguageFenceAndDeduplicatedEmbed(t *testing.T) {
 	}
 }
 
-func TestConvertFencedCodePreservesQuoteEscaping(t *testing.T) {
+func TestConvertFencedCodePreservesOriginalSource(t *testing.T) {
 	note := filepath.Join(t.TempDir(), "note.md")
-	if err := os.WriteFile(note, []byte("```go\nprint(\"ordinary code remains code\")\n```\n"), 0600); err != nil {
+	if err := os.WriteFile(note, []byte("```go\nprint(\"ordinary code remains code\")\nprint(\"&gt;\")\n```\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,8 +124,32 @@ func TestConvertFencedCodePreservesQuoteEscaping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `print(&quot;ordinary code remains code&quot;)`; !strings.Contains(r.Body, want) {
-		t.Fatalf("body missing %q:\n%s", want, r.Body)
+	for _, want := range []string{`print("ordinary code remains code")`, `print("&gt;")`} {
+		if !strings.Contains(r.Body, want) {
+			t.Fatalf("body missing original source %q:\n%s", want, r.Body)
+		}
+	}
+	if strings.Contains(r.Body, `&amp;gt;`) {
+		t.Fatalf("literal entity was unexpectedly escaped or unescaped twice:\n%s", r.Body)
+	}
+}
+
+func TestConvertPythonFencePreservesArrowInCDATA(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	source := "```python\ndef f() -> None:\n    ...\n```\n"
+	if err := os.WriteFile(note, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := Convert(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Body, `<ac:plain-text-body><![CDATA[def f() -> None:`) {
+		t.Fatalf("Python source arrow missing from code macro CDATA:\n%s", r.Body)
+	}
+	if strings.Contains(r.Body, `-&gt;`) {
+		t.Fatalf("HTML-escaped arrow leaked into code macro CDATA:\n%s", r.Body)
 	}
 }
 

@@ -2,7 +2,7 @@
   "id": "confluence-markdown-publisher-redux",
   "name": "Confluence Markdown Publisher Redux",
   "author": "kotborealis@awooo.ru",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "minAppVersion": "1.11.4",
   "description": "Publish Obsidian Markdown notes to Confluence Data Center and Server.",
   "isDesktopOnly": true

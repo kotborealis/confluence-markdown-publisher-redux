@@ -70,7 +70,7 @@ func TestConvertFullFeatureIntegrationFixture(t *testing.T) {
 		`ac:width="640"`,
 		`ac:width="480"`,
 		"📎 Оригинальный .canvas",
-		`print(&quot;ordinary code remains code&quot;)`,
+		`print("ordinary code remains code")`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("converted body missing %q:\n%s", want, result.Body)

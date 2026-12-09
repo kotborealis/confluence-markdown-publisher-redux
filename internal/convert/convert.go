@@ -657,13 +657,12 @@ func Convert(notePath string) (Result, error) {
 	codeBlock := regexp.MustCompile(`(?s)<pre><code(?:\s+([^>]*))?>(.*?)</code></pre>`)
 	body = codeBlock.ReplaceAllStringFunc(body, func(block string) string {
 		m := codeBlock.FindStringSubmatch(block)
-		lang, code := "", m[2]
+		lang, code := "", html.UnescapeString(m[2])
 		class := regexp.MustCompile(`(?:^|\s)class="language-([^"]+)"`).FindStringSubmatch(m[1])
 		if len(class) > 1 {
 			lang = `<ac:parameter ac:name="language">` + html.EscapeString(class[1]) + `</ac:parameter>`
 		}
 		code = strings.ReplaceAll(code, "]]>", "]]]]><![CDATA[>")
-		code = strings.ReplaceAll(code, "&#34;", "&quot;")
 		return `<ac:structured-macro ac:name="code" ac:schema-version="1">` + lang + `<ac:plain-text-body><![CDATA[` + code + `]]></ac:plain-text-body></ac:structured-macro>`
 	})
 	for i := 1; i <= count; i++ {
