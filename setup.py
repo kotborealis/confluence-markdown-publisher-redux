@@ -113,7 +113,7 @@ setup(
     name="obsidian-publish-confluence",
     version=os.environ.get("OPC_VERSION", "0.0.0"),
     description="Publish Obsidian-flavored Markdown to Confluence using the Go CLI",
-    long_description=Path("README.md").read_text(encoding="utf-8"),
+    long_description=Path("README-CLI.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
     license="WTFPL",
     license_files=("LICENSE",),
