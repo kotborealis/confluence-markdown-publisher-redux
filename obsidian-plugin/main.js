@@ -1,6 +1,7 @@
 const { Plugin, PluginSettingTab, Setting, Notice, Modal, FileSystemAdapter, SecretComponent } = require('obsidian');
 const updater = require('./updater');
 const publisher = require('./publisher');
+const BINARY_HASHES = typeof __OPC_BINARY_HASHES__ === 'undefined' ? {} : __OPC_BINARY_HASHES__;
 
 const DEFAULT_SETTINGS = {
   authMode: 'auto',
@@ -93,9 +94,9 @@ class ConfluencePublishPlugin extends Plugin {
         if (authMode === 'basic' && !credentials.username.trim()) throw new Error('Enter a username in plugin settings before publishing.');
       }
       const result = await this.withBinaryLock(async () => {
-        const binaryPath = updater.getInstalledBinaryPath(this);
-        if (!binaryPath) throw new Error('The Confluence publisher is not installed yet. Check for an update and install it first.');
-        return publisher.publishNote(this, absolutePath, credentials);
+        const binaryPath = updater.getInstalledBinaryPath(this, this.manifest.version, BINARY_HASHES);
+        if (!binaryPath) throw new Error('The publisher matching this plugin version is not installed. Install it from plugin settings first.');
+        return publisher.publishNote(this, absolutePath, credentials, this.manifest.version, BINARY_HASHES);
       });
       const redact = (value) => {
         let safe = String(value || '');
@@ -122,45 +123,39 @@ class ConfluencePublishPlugin extends Plugin {
     if (this.checkPromise) return this.checkPromise;
     this.checkPromise = (async () => {
       try {
-        const metadata = await updater.getLatestRelease(this);
-        if (!metadata) {
-          if (showUpToDate) new Notice('Could not check for Confluence publisher updates.');
-          return;
-        }
-        const version = [metadata.tag, metadata.version].find((candidate) => typeof candidate === 'string' && candidate.trim());
-        const binaryPath = updater.getInstalledBinaryPath(this);
+        const version = this.manifest.version;
+        const binaryPath = updater.getInstalledBinaryPath(this, version, BINARY_HASHES);
         const installedMatch = binaryPath && /(?:^|[\\/])(\d+\.\d+\.\d+)[\\/][a-fA-F0-9]{64}[\\/][^\\/]+$/.exec(binaryPath);
         const installedVersion = installedMatch && installedMatch[1];
-        if (!version) throw new Error('Latest release metadata does not include a tag or version.');
         if (installedVersion === version.replace(/^v/, '')) {
-          if (showUpToDate) new Notice('The Confluence publisher is up to date.');
+          if (showUpToDate) new Notice(`Confluence publisher ${version} is installed.`);
           return;
         }
         if (this.updatePromptOpen) return;
         this.updatePromptOpen = true;
-        const actionText = installedVersion ? 'Update' : 'Install';
-        const notice = new Notice(`Confluence publisher ${version} is available.`, 0);
+        const actionText = installedVersion ? 'Install matching version' : 'Install';
+        const notice = new Notice(`Install the matching Confluence publisher ${version}?`, 0);
         const action = notice.noticeEl.createEl('button', { text: actionText });
         action.addEventListener('click', () => {
           notice.hide();
           this.updatePromptOpen = false;
-          void this.installUpdate(metadata, version);
+          void this.installUpdate(version);
         });
         notice.noticeEl.createEl('button', { text: 'Dismiss' }).addEventListener('click', () => {
           notice.hide();
           this.updatePromptOpen = false;
         });
       } catch (error) {
-        if (showUpToDate) new Notice(`Update check failed: ${error.message || error}`);
+        if (showUpToDate) new Notice(`Could not prepare the matching Confluence publisher: ${error.message || error}`);
       }
     })().finally(() => { this.checkPromise = null; });
     return this.checkPromise;
   }
 
-  async installUpdate(metadata, version) {
+  async installUpdate(version) {
     new Notice(`Installing Confluence publisher ${version}…`);
     try {
-      await this.withBinaryLock(() => updater.installRelease(this, metadata));
+      await this.withBinaryLock(() => updater.installRelease(this, version, BINARY_HASHES));
       this.settings.installedVersion = version;
       await this.saveSettings();
       new Notice(`Confluence publisher ${version} is ready.`);
@@ -312,17 +307,17 @@ class ConfluenceSettingTab extends PluginSettingTab {
     this.textSetting(containerEl, 'Space key', 'The destination Confluence space', 'space');
     this.textSetting(containerEl, 'Parent page ID', 'The page under which new notes are created', 'parentId');
 
-    new Setting(containerEl).setName('Check for updates automatically')
-      .setDesc('Check for a newer stable publisher when Obsidian starts. Updates are never installed without your approval.')
+    new Setting(containerEl).setName('Offer publisher install at startup')
+      .setDesc('When the matching publisher is missing, offer to download this plugin version. Installation requires your approval.')
       .addToggle((toggle) => toggle.setValue(this.plugin.settings.autoCheckUpdates)
         .onChange(async (value) => {
           this.plugin.settings.autoCheckUpdates = value;
           await this.plugin.saveSettings();
           if (value) void this.plugin.checkForUpdate(false);
         }));
-    new Setting(containerEl).setName('Check for updates now')
-      .setDesc('Check for the latest stable publisher release.')
-      .addButton((button) => button.setButtonText('Check now')
+    new Setting(containerEl).setName('Publisher version')
+      .setDesc('Install or verify the publisher matching this plugin version.')
+      .addButton((button) => button.setButtonText('Install matching version')
         .onClick(() => void this.plugin.checkForUpdate(true)));
   }
 

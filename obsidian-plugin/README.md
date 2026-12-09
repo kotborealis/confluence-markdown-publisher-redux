@@ -34,11 +34,11 @@ Other operating systems and architectures are not supported.
 3. Enter your Confluence base URL, Space key, and parent page ID. Select the authentication mode for your setup.
 4. Open a Markdown note, then run **Publish to Confluence** from Obsidian’s command palette.
 
-The plugin checks for the latest stable publisher release automatically when Obsidian starts, if **Check for updates automatically** is enabled (the default). When an install or update is available, choose **Install** or **Update** to proceed; dismissing the prompt leaves the installed version unchanged. Use **Check now** in plugin settings to check manually. Update checks and downloads require internet access to GitHub Releases.
+By default, when Obsidian starts, the plugin checks whether the publisher matching its own version is installed. If it is missing, the plugin offers to download that exact version; installation requires your approval. Turn off **Offer publisher install at startup** to disable the startup prompt. You can also use **Install matching version** in plugin settings. The plugin does not check for or update to a newer publisher independently of its version. Downloads require internet access to GitHub Releases.
 
 ## Security and privacy
 
-To install the publisher, the plugin contacts this project’s GitHub Releases, downloads the selected platform binary, and verifies its SHA-256 checksum against `SHA256SUMS` from that same release. This check can detect corruption or a mismatched file; it is **not an independent publisher signature** and cannot protect against a compromised release or GitHub account.
+To install the publisher, the plugin downloads the binary for its exact version and platform from this project’s GitHub Releases. It verifies the file against the SHA-256 embedded in the plugin bundle; it does not fetch a checksum manifest at runtime. This detects a mismatched or modified binary but is **not an independent publisher signature** and relies on the integrity of the plugin bundle distribution.
 
 Passwords and personal access tokens use Obsidian SecretStorage; plugin data stores only their SecretStorage IDs, not plaintext credentials. Do not place secrets in plaintext settings or CLI arguments. The executable is stored outside your vault, in the per-user application-data area used by Obsidian. When publishing, the plugin removes inherited Confluence username/password/token variables and passes only the credential for the selected mode to the CLI through its environment. Other environment variables, including Kerberos configuration, are inherited. Do not share logs or diagnostic information that may expose sensitive details.
 
@@ -46,7 +46,7 @@ The macOS binary is unsigned. Gatekeeper behavior can vary, and the plugin canno
 
 ## Troubleshooting
 
-- **Publisher missing or publish reports it is not installed:** Open plugin settings and select **Check now**. If prompted, choose **Install**. Confirm that Obsidian can reach GitHub Releases.
+- **Publisher missing or publish reports it is not installed:** Open plugin settings and select **Install matching version**. Confirm that Obsidian can reach GitHub Releases.
 - **Your platform is unsupported:** The publisher is available only for Linux x64, macOS x64/arm64, and Windows x64 desktop. Mobile and other architectures are not supported.
 - **Authentication fails:** Confirm the selected mode and its required credentials. For Kerberos cache mode, check the Kerberos environment and ticket with your organization’s instructions.
 - **macOS blocks the publisher:** macOS Gatekeeper may block the unsigned download. The plugin does not bypass that protection. Follow your organization’s approved process; do not disable security controls unless your administrator directs you to.

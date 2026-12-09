@@ -2,6 +2,7 @@
 
 const assert = require('assert');
 const Module = require('module');
+const fs = require('fs');
 const path = require('path');
 
 class Plugin {
@@ -40,12 +41,19 @@ try {
   assert.equal(typeof plugin.onload, 'function');
   assert.equal(typeof plugin.publish, 'function');
   assert.equal(typeof plugin.checkForUpdate, 'function');
-  const bundle = require('fs').readFileSync(path.resolve(__dirname, '..', 'dist', 'plugin', 'main.js'), 'utf8');
+  const bundle = fs.readFileSync(path.resolve(__dirname, '..', 'dist', 'plugin', 'main.js'), 'utf8');
   assert.doesNotMatch(bundle, /require\(["']electron["']\)/);
   assert.match(bundle, /href: safeUrl/);
   assert.match(bundle, /target: ['"]_blank['"]/);
   assert.match(bundle, /rel: ['"]noopener noreferrer['"]/);
   assert.doesNotMatch(bundle, /preventDefault|openExternal/);
+  if (process.env.OPC_BINARY_HASHES_FILE) {
+    const hashes = JSON.parse(fs.readFileSync(process.env.OPC_BINARY_HASHES_FILE, 'utf8'));
+    assert.match(bundle, /define_OPC_BINARY_HASHES_default = \{/);
+    for (const [platform, digest] of Object.entries(hashes)) {
+      assert(bundle.includes(`"${platform}": "${digest}"`), `bundle is missing the ${platform} publisher hash`);
+    }
+  }
   console.log('plugin bundle smoke test passed');
 } finally {
   Module._load = originalLoad;

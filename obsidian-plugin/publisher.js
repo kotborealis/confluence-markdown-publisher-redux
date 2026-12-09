@@ -12,19 +12,19 @@ function setting(plugin, ...keys) {
   return '';
 }
 
-function publishNote(plugin, absoluteNotePath, credentials = {}) {
+function publishNote(plugin, absoluteNotePath, credentials = {}, version, hashes) {
   return new Promise((resolve, reject) => {
     if (typeof absoluteNotePath !== 'string' || !path.isAbsolute(absoluteNotePath)) {
       reject(new Error('Note path must be absolute'));
       return;
     }
     let executable;
-    try { executable = getInstalledBinaryPath(plugin); } catch (error) {
+    try { executable = getInstalledBinaryPath(plugin, version, hashes); } catch (error) {
       reject(error);
       return;
     }
     if (!executable) {
-      reject(new Error('No installed publisher binary; install a release first'));
+      reject(new Error('The matching publisher binary is not installed or failed integrity verification; install it from plugin settings first'));
       return;
     }
 

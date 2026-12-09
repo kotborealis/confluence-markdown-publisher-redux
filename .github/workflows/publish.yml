@@ -201,14 +201,6 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Build and smoke-test Obsidian plugin
-        run: |
-          npm ci
-          npm run build
-          test -f dist/plugin/main.js
-          test -f dist/plugin/styles.css
-          npm test
-
       - name: Download raw binary artifacts
         uses: actions/download-artifact@v4
         with:
@@ -222,6 +214,51 @@ jobs:
           pattern: release-wheel-*
           path: dist/wheels
           merge-multiple: true
+
+      - name: Generate binary hashes
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          binary_dir = Path("dist/bin")
+          suffixes = {
+              "linux-amd64": "linux-amd64",
+              "darwin-amd64": "darwin-amd64",
+              "darwin-arm64": "darwin-arm64",
+              "windows-amd64": "windows-amd64",
+          }
+          hashes = {}
+          for key, suffix in suffixes.items():
+              name = f"obsidian-publish-confluence-v{tag}-{suffix}"
+              if key == "windows-amd64":
+                  name += ".exe"
+              path = binary_dir / name
+              if not path.is_file():
+                  raise SystemExit(f"Missing release binary: {path}")
+              hashes[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+          Path("dist/binary-hashes.json").write_text(
+              json.dumps(hashes, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Build and smoke-test Obsidian plugin
+        env:
+          OPC_BINARY_HASHES_FILE: dist/binary-hashes.json
+        run: |
+          npm ci
+          npm run build
+          test -f dist/plugin/main.js
+          test -f dist/plugin/styles.css
+          npm test
 
       - name: Generate binary checksums
         run: |

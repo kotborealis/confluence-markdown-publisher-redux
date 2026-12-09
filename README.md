@@ -58,15 +58,15 @@ Other operating systems and architectures are not supported.
 - **Base URL**: your Confluence HTTPS base URL.
 - **Space key**: the destination Confluence space.
 - **Parent page ID**: where newly created pages are placed.
-- **Check for updates automatically**: enabled by default; checks for the latest stable publisher release when Obsidian starts. You can also use **Check now**.
+- **Offer publisher install at startup**: enabled by default; when the publisher matching this plugin version is missing, Obsidian offers to install it. You can also use **Install matching version** in settings.
 
 The publisher inherits Obsidian's environment, including authentication-related variables. HTTPS with normal TLS certificate verification is required; insecure TLS is not supported. Authentication does not silently fall back to another mode. In the plugin, passwords and tokens are saved through Obsidian SecretStorage; only their secret IDs are stored in plugin settings data. Do not store credentials as plaintext settings.
 
-## Updates, privacy, and security
+## Publisher installation, privacy, and security
 
-When checking or installing the publisher, the plugin contacts this project's GitHub Releases to check release information and, when needed, download the selected platform binary. It verifies the downloaded file's SHA-256 checksum against `SHA256SUMS` from that same release. This can detect corruption or a mismatched file, but is **not an independent publisher signature** and cannot protect against a compromised release or GitHub account.
+When installing the publisher, the plugin downloads the platform binary for the exact version of the installed plugin from this project's GitHub Releases. Its SHA-256 is embedded in the plugin bundle and checked before installation and execution; the plugin does not look up a latest release or download a checksum manifest. This detects a mismatched or modified binary, but is **not an independent publisher signature** and relies on the integrity of the plugin bundle distribution.
 
-An available install or update is not applied silently: you must explicitly choose **Install** or **Update**. Dismissing the prompt leaves the installed version unchanged. Checks and downloads require internet access to GitHub Releases.
+Installation is never silent: you must explicitly approve downloading the matching publisher binary. Dismissing the prompt leaves installed files untouched. Downloads require internet access to GitHub Releases.
 
 When you publish, the plugin's publisher component receives the active note's local file path and makes Confluence API calls to publish its content and attachments. The plugin removes inherited Confluence username, password, and token variables, then passes only the credential for the selected mode to the publisher through its environment; other environment variables, including Kerberos configuration, are inherited. The publisher is stored in Obsidian's per-user application data area, outside your vault. Avoid sharing logs or diagnostic information that may expose sensitive details.
 
@@ -74,7 +74,7 @@ Publishing requires HTTPS with normal TLS certificate verification. The macOS pu
 
 ## Troubleshooting
 
-- **Publisher missing or publishing says it is not installed:** Open plugin settings and select **Check now**. If prompted, choose **Install**. Confirm that Obsidian can reach GitHub Releases.
+- **Publisher missing or publishing says it is not installed:** Open plugin settings and select **Install matching version**. Confirm that Obsidian can reach GitHub Releases.
 - **Platform unsupported:** Only Linux x64, macOS x64/arm64, and Windows x64 desktop are supported.
 - **Authentication fails:** Check the selected mode and its required credentials. For Kerberos cache mode, check the Kerberos environment and ticket with your organization's instructions.
 - **macOS blocks the publisher:** Gatekeeper may block the unsigned download. The plugin does not bypass that protection; follow your organization's approved process.

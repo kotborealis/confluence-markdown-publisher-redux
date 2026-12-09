@@ -2,7 +2,7 @@
   "id": "confluence-markdown-publisher-redux",
   "name": "Confluence Markdown Publisher Redux",
   "author": "kotborealis",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "minAppVersion": "1.11.4",
   "description": "Publish Markdown notes to Confluence Data Center and Server.",
   "isDesktopOnly": true
