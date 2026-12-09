@@ -12,7 +12,7 @@ function setting(plugin, ...keys) {
   return '';
 }
 
-function publishNote(plugin, absoluteNotePath) {
+function publishNote(plugin, absoluteNotePath, credentials = {}) {
   return new Promise((resolve, reject) => {
     if (typeof absoluteNotePath !== 'string' || !path.isAbsolute(absoluteNotePath)) {
       reject(new Error('Note path must be absolute'));
@@ -39,9 +39,34 @@ function publishNote(plugin, absoluteNotePath) {
     if (authMode) args.push('--auth-mode', authMode);
     args.push(absoluteNotePath);
 
+    const env = { ...process.env };
+    delete env.OBSIDIAN_PUBLISH_CONFLUENCE_USERNAME;
+    delete env.OBSIDIAN_PUBLISH_CONFLUENCE_PASSWORD;
+    delete env.OBSIDIAN_PUBLISH_CONFLUENCE_API_TOKEN;
+    if (authMode === 'basic') {
+      if (typeof credentials.username === 'string') {
+        env.OBSIDIAN_PUBLISH_CONFLUENCE_USERNAME = credentials.username;
+      }
+      if (typeof credentials.password === 'string') {
+        env.OBSIDIAN_PUBLISH_CONFLUENCE_PASSWORD = credentials.password;
+      }
+    } else if (authMode === 'pat' && typeof credentials.apiToken === 'string') {
+      env.OBSIDIAN_PUBLISH_CONFLUENCE_API_TOKEN = credentials.apiToken;
+    }
+
+    const secrets = [
+      credentials.username,
+      credentials.password,
+      credentials.apiToken,
+    ].filter(secret => typeof secret === 'string' && secret.length > 0);
+    const redactSecrets = value => secrets.reduce(
+      (redacted, secret) => redacted.split(secret).join('[REDACTED]'),
+      value
+    );
+
     let child;
     try {
-      child = spawn(executable, args, { shell: false, windowsHide: true, env: process.env });
+      child = spawn(executable, args, { shell: false, windowsHide: true, env });
     } catch (error) {
       reject(error);
       return;
@@ -57,9 +82,11 @@ function publishNote(plugin, absoluteNotePath) {
       if (code === 0) resolve({ stdout, stderr });
       else {
         const detail = signal ? `signal ${signal}` : `exit code ${code}`;
-        const error = new Error(`Publisher failed (${detail})${stderr ? `: ${stderr.trim()}` : ''}`);
-        error.stdout = stdout;
-        error.stderr = stderr;
+        const safeStdout = redactSecrets(stdout);
+        const safeStderr = redactSecrets(stderr);
+        const error = new Error(`Publisher failed (${detail})${safeStderr ? `: ${safeStderr.trim()}` : ''}`);
+        error.stdout = safeStdout;
+        error.stderr = safeStderr;
         error.code = code;
         reject(error);
       }

@@ -1,9 +1,12 @@
-const { Plugin, PluginSettingTab, Setting, Notice, Modal, FileSystemAdapter } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Notice, Modal, FileSystemAdapter, SecretComponent } = require('obsidian');
 const updater = require('./updater');
 const publisher = require('./publisher');
 
 const DEFAULT_SETTINGS = {
   authMode: 'auto',
+  basicUsername: '',
+  basicPasswordSecretId: null,
+  patSecretId: null,
   baseUrl: '',
   space: '',
   parentId: '',
@@ -67,23 +70,51 @@ class ConfluencePublishPlugin extends Plugin {
     const pageUrl = typeof frontmatter.confluence_url === 'string' ? frontmatter.confluence_url.trim() : '';
     const modal = new PublishModal(this.app, {
       file, baseUrl, space, parentId, authMode, pageUrl,
-      publish: () => this.runPublish(file, absolutePath, modal),
+      publish: () => this.runPublish(file, absolutePath, modal, authMode),
     });
     modal.open();
     modal.startPublish();
   }
 
-  async runPublish(file, absolutePath, modal) {
+  async runPublish(file, absolutePath, modal, authMode) {
+    let credentials;
     try {
+      if (authMode === 'basic' || authMode === 'pat') {
+        const secretId = authMode === 'basic' ? this.settings.basicPasswordSecretId : this.settings.patSecretId;
+        if (!this.app.secretStorage || typeof this.app.secretStorage.getSecret !== 'function') {
+          throw new Error('Obsidian Secret Storage is unavailable. Update Obsidian and configure the credential again.');
+        }
+        if (!secretId) throw new Error(authMode === 'basic' ? 'Select a password in plugin settings before publishing.' : 'Select a personal access token in plugin settings before publishing.');
+        const secret = this.app.secretStorage.getSecret(secretId);
+        if (typeof secret !== 'string' || !secret) throw new Error('The saved credential could not be found in Obsidian Secret Storage. Select it again in plugin settings.');
+        credentials = authMode === 'basic'
+          ? { username: this.settings.basicUsername, password: secret }
+          : { apiToken: secret };
+        if (authMode === 'basic' && !credentials.username.trim()) throw new Error('Enter a username in plugin settings before publishing.');
+      }
       const result = await this.withBinaryLock(async () => {
         const binaryPath = updater.getInstalledBinaryPath(this);
         if (!binaryPath) throw new Error('The Confluence publisher is not installed yet. Check for an update and install it first.');
-        return publisher.publishNote(this, absolutePath);
+        return publisher.publishNote(this, absolutePath, credentials);
       });
-      if (result.stderr && result.stderr.trim()) console.warn('Confluence publisher:', result.stderr);
-      modal.showResult(true, result.stdout || 'The publisher finished successfully.');
+      const redact = (value) => {
+        let safe = String(value || '');
+        for (const secret of [credentials && credentials.password, credentials && credentials.apiToken]) {
+          if (secret) safe = safe.split(secret).join('[redacted]');
+        }
+        return safe;
+      };
+      if (result.stderr && result.stderr.trim()) console.warn('Confluence publisher:', redact(result.stderr));
+      modal.showResult(true, redact(result.stdout) || 'The publisher finished successfully.');
     } catch (error) {
-      modal.showResult(false, [error.message || String(error), error.stdout && `Output:\n${error.stdout}`, error.stderr && `Error output:\n${error.stderr}`].filter(Boolean).join('\n\n'));
+      const redact = (value) => {
+        let safe = String(value || '');
+        for (const secret of [credentials && credentials.password, credentials && credentials.apiToken]) {
+          if (secret) safe = safe.split(secret).join('[redacted]');
+        }
+        return safe;
+      };
+      modal.showResult(false, [redact(error.message || error), error.stdout && `Output:\n${redact(error.stdout)}`, error.stderr && `Error output:\n${redact(error.stderr)}`].filter(Boolean).join('\n\n'));
     }
   }
 
@@ -166,7 +197,7 @@ class PublishModal extends Modal {
     row('Confluence', baseUrl);
     row('Space key', space);
     row('Parent page ID', parentId);
-    row('Authentication', ({ auto: 'Automatic', sspi: 'Windows SSO (SSPI)', ccache: 'Kerberos ticket cache' })[authMode] || authMode);
+    row('Authentication', ({ auto: 'Automatic', sspi: 'Windows SSO (SSPI)', ccache: 'Kerberos ticket cache', basic: 'Username and password', pat: 'Personal access token' })[authMode] || authMode);
     row('Action', pageUrl ? `Update existing page (${pageUrl})` : 'Create a new page');
     this.status = body.createDiv({ cls: 'opc-publish-status', attr: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' } });
     this.status.createSpan({ cls: 'opc-publish-spinner', attr: { 'aria-hidden': 'true' } });
@@ -262,12 +293,20 @@ class ConfluenceSettingTab extends PluginSettingTab {
     containerEl.createEl('p', { text: 'Choose where notes are published and how the publisher signs in.' });
 
     new Setting(containerEl).setName('Authentication mode')
-      .setDesc('Use your current Windows login or a Kerberos ticket cache.')
+      .setDesc('Choose Kerberos, username and password, or a Data Center personal access token.')
       .addDropdown((dropdown) => dropdown.addOption('auto', 'Automatic')
         .addOption('sspi', 'Windows SSO (SSPI)')
         .addOption('ccache', 'Kerberos ticket cache')
+        .addOption('basic', 'Username and password')
+        .addOption('pat', 'Personal access token (Data Center)')
         .setValue(this.plugin.settings.authMode)
-        .onChange(async (value) => { this.plugin.settings.authMode = value; await this.plugin.saveSettings(); }));
+        .onChange(async (value) => { this.plugin.settings.authMode = value; await this.plugin.saveSettings(); this.display(); }));
+    if (this.plugin.settings.authMode === 'basic') {
+      this.textSetting(containerEl, 'Username', 'Confluence account username', 'basicUsername');
+      this.secretSetting(containerEl, 'Password', 'Stored securely by Obsidian; only its secret ID is saved in plugin settings.', 'basicPasswordSecretId');
+    } else if (this.plugin.settings.authMode === 'pat') {
+      this.secretSetting(containerEl, 'Personal access token', 'Data Center Bearer token, stored securely by Obsidian.', 'patSecretId');
+    }
     this.textSetting(containerEl, 'Confluence base URL', 'For example, https://confluence.example.com', 'baseUrl');
     this.textSetting(containerEl, 'Space key', 'The destination Confluence space', 'space');
     this.textSetting(containerEl, 'Parent page ID', 'The page under which new notes are created', 'parentId');
@@ -293,6 +332,16 @@ class ConfluenceSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       });
       if (key === 'baseUrl') text.inputEl.type = 'url';
+    });
+  }
+
+  secretSetting(container, name, description, key) {
+    const setting = new Setting(container).setName(name).setDesc(description);
+    const secret = new SecretComponent(this.app, setting.controlEl);
+    secret.setValue(this.plugin.settings[key] || '');
+    secret.onChange(async (secretId) => {
+      this.plugin.settings[key] = secretId || null;
+      await this.plugin.saveSettings();
     });
   }
 }
