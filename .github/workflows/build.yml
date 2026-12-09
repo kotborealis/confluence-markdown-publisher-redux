@@ -10,6 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  plugin-build:
+    name: Build and verify Obsidian plugin bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install plugin build dependencies
+        run: npm ci
+
+      - name: Build and smoke-test plugin
+        run: |
+          npm run build
+          test -f dist/plugin/main.js
+          npm test
+
   go-test:
     name: Go tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

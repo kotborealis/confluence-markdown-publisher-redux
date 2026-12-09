@@ -1,0 +1,13 @@
+{
+  "name": "obsidian-publish-confluence",
+  "version": "0.1.17",
+  "private": true,
+  "description": "Obsidian plugin bundle build",
+  "scripts": {
+    "build": "node build-plugin.js",
+    "test": "node obsidian-plugin/test.js && node obsidian-plugin/smoke-test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

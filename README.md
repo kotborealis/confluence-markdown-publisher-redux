@@ -1,81 +1,71 @@
-# obsidian-publish-confluence
+# Confluence Markdown Publisher Redux
 
-[![Build](https://github.com/kotborealis/obsidian-publish-confluence/actions/workflows/build.yml/badge.svg)](https://github.com/kotborealis/obsidian-publish-confluence/actions/workflows/build.yml)
-[![License: WTFPL](https://img.shields.io/badge/license-WTFPL-brightgreen.svg)](LICENSE)
+Publish the active Markdown note in Obsidian to a Confluence space using your organization’s Kerberos authentication. The Obsidian desktop plugin downloads and runs the matching publisher command-line tool for your computer.
 
-A Go CLI for publishing Obsidian-flavored Markdown to Confluence over Kerberos.
-Release binaries are available for Linux, macOS, and Windows.
+This repository is a monorepo: it contains the Obsidian plugin and the Go-based publisher CLI. See [README-CLI.md](README-CLI.md) for standalone CLI installation, configuration, and usage.
 
 ## Features
 
-- Create pages or update pages associated through `confluence_url` frontmatter or `--page-url`; pages are not adopted by title.
-- Convert Markdown and Obsidian Canvas embeds to Confluence content. Canvas boards are rendered as SVG attachments.
-- Upload local image and Canvas attachments on both page creation and update; numeric image suffixes set image width.
-- Convert checkbox lists to Confluence tasks, code fences to code macros, PlantUML fences to the native `plantuml` macro, and `table-of-contents` fences to the native TOC macro.
-- `--dry-run` displays the conversion and intended publish actions without Confluence, Kerberos, or network access.
+- Publish the active note to Confluence, creating a page or updating one associated through `confluence_url` frontmatter.
+- Convert Obsidian-flavored Markdown, local images, and Canvas embeds; upload attachments when creating or updating pages.
+- Convert checkbox lists, code fences, PlantUML, and table-of-contents fences to Confluence content and macros.
+- Keep the publisher executable outside your vault.
 
-## Install
+## Requirements
 
-Install from PyPI with Python 3.10 or newer:
+- Obsidian **desktop** (mobile is not supported).
+- A Confluence base URL, destination Space key, and parent page ID. New pages are created beneath the configured parent.
+- Kerberos access to Confluence. Authentication is Kerberos-only; there is no silent fallback.
 
-```bash
-python -m pip install obsidian-publish-confluence
-```
+Supported desktop systems:
 
-The package installs a platform-specific wheel containing the Go CLI binary and a minimal Python console launcher. The Python wrapper is packaging glue only; publishing logic remains in Go. Wheels are provided for Linux amd64, macOS 13+ Intel amd64, macOS 13+ Apple Silicon arm64, and Windows amd64. These are `py3-none` wheels with a platform tag, not universal wheels. Other targets and source installs are not promised.
+| Operating system | Architecture |
+| --- | --- |
+| Linux | x64 |
+| macOS | x64, arm64 (Apple silicon) |
+| Windows | x64 |
 
-Download the binary for your operating system and architecture from the project's [GitHub Releases](https://github.com/kotborealis/obsidian-publish-confluence/releases). Verify it against the `SHA256SUMS` file published with that release before running it.
+Other operating systems and architectures are not supported.
 
-To build or install from source (Go 1.20 or newer):
+## Install and publish
 
-```bash
-git clone https://github.com/kotborealis/obsidian-publish-confluence.git
-cd obsidian-publish-confluence
-go build -o obsidian-publish-confluence ./cmd/obsidian-publish-confluence
-# Or install into the Go bin directory:
-go install ./cmd/obsidian-publish-confluence
-```
+After approval for the Community plugins directory, install and enable **Confluence Markdown Publisher Redux** from Obsidian's **Community plugins** browser.
 
-Run the test suite with `go test ./...`. CI runs it on Linux, macOS, and Windows; Linux CI also reports aggregate statement coverage and enforces an 80% minimum.
+For local testing, run `npm ci` from the repository root, then run `npm run build`. Copy the generated `dist/plugin/main.js`, `dist/plugin/styles.css`, and root `manifest.json` into a folder named `confluence-markdown-publisher-redux` under your vault's `.obsidian/plugins/` directory, then enable it under **Settings → Community plugins**. Restart Obsidian if needed.
 
-## Configuration and usage
+1. Open **Settings → Community plugins → Confluence Markdown Publisher Redux**.
+2. Set the Confluence connection details and authentication mode.
+3. Open a Markdown note and run **Publish to Confluence** from the command palette.
 
-Set the required Confluence details:
+## Settings
 
-```bash
-export OBSIDIAN_PUBLISH_CONFLUENCE_BASE_URL="https://confluence.example.com"
-export OBSIDIAN_PUBLISH_CONFLUENCE_SPACE="DOCS"
-export OBSIDIAN_PUBLISH_CONFLUENCE_PARENT_ID="123456"
+- **Authentication mode**: `auto`, `sspi`, or `ccache`.
+  - `auto` selects the platform-appropriate Kerberos method.
+  - `sspi` uses the current Windows domain login; it requires a domain-enabled Windows host for a live exchange.
+  - `ccache` uses a Kerberos credential cache. On Linux and macOS, obtain tickets externally (commonly with `kinit`); Windows cache mode requires `KRB5CCNAME` and `KRB5_CONFIG`.
+- **Base URL**: your Confluence HTTPS base URL.
+- **Space key**: the destination Confluence space.
+- **Parent page ID**: where newly created pages are placed.
+- **Check for updates automatically**: enabled by default; checks for the latest stable publisher release when Obsidian starts. You can also use **Check now**.
 
-obsidian-publish-confluence note.md
-obsidian-publish-confluence note.md --title "Custom title"
-obsidian-publish-confluence note.md --page-url "https://confluence.example.com/spaces/DOCS/pages/123456"
-obsidian-publish-confluence note.md --space DEV --parent-id 987654
-obsidian-publish-confluence note.md --dry-run
-```
+The publisher inherits Obsidian's environment, including Kerberos-related variables. For ticket-cache setup, follow your organization's Kerberos instructions.
 
-The Confluence page URL is stored in note frontmatter as `confluence_url`. An explicit `--page-url` takes precedence and is saved after a successful publish. Watcher notifications are enabled by default; set `notify_watchers: false` in YAML frontmatter to suppress them.
+## Updates, privacy, and security
 
-## Kerberos and transport security
+When checking or installing the publisher, the plugin contacts this project's GitHub Releases to check release information and, when needed, download the selected platform binary. It verifies the downloaded file's SHA-256 checksum against `SHA256SUMS` from that same release. This can detect corruption or a mismatched file, but is **not an independent publisher signature** and cannot protect against a compromised release or GitHub account.
 
-Authentication is Kerberos-only. Choose `auto`, `sspi`, or `ccache` using `--auth-mode` or `OBSIDIAN_PUBLISH_CONFLUENCE_AUTH_MODE`; the command-line option takes precedence. There is no silent fallback.
+An available install or update is not applied silently: you must explicitly choose **Install** or **Update**. Dismissing the prompt leaves the installed version unchanged. Checks and downloads require internet access to GitHub Releases.
 
-- `auto` is the default: Windows uses SSPI with the current logged-in domain credentials; Linux and macOS use a MIT FILE credential cache.
-- `sspi` uses the Windows Kerberos Security Support Provider (SSP), not generic Negotiate and no NTLM fallback. Windows domain SSO uses the current logon credentials, so no `kinit` is needed. A live exchange requires a domain-enabled Windows host.
-- `ccache` uses a MIT FILE cache. On Linux and macOS, `KRB5CCNAME` selects the cache (Linux defaults to `/tmp/krb5cc_<uid>`); obtain or refresh tickets externally with `kinit`. Kerberos configuration comes from `KRB5_CONFIG`, otherwise `/etc/krb5.conf`.
-- On Windows, `ccache` requires both `KRB5CCNAME` and `KRB5_CONFIG` to be set explicitly.
+When you publish, the plugin passes the active note's local file path to the CLI and makes Confluence API calls to publish its content and attachments. The CLI runs with your configured Confluence settings and inherited environment, which can include Kerberos configuration and credentials. The executable is stored in Obsidian's per-user application data area, outside your vault. Avoid sharing logs or diagnostic information that may expose sensitive details.
 
-Publishing requires HTTPS with normal TLS certificate verification; insecure TLS is not supported. Windows SSPI does not validate Kerberos AP_REP mutual authentication and relies on TLS endpoint authentication, as does the Go `gokrb5` FILE-cache mode. CI builds and unit tests do not validate a live SSPI exchange; that requires testing on a domain-enabled Windows host.
+Publishing requires HTTPS with normal TLS certificate verification. The macOS publisher binary is unsigned; Gatekeeper may block it, and the plugin does not remove quarantine attributes or bypass macOS security controls.
 
-## Notes
+## Troubleshooting
 
-- Local images are resolved relative to the note and recursively in the vault. Attachment names are namespaced to avoid basename collisions.
-- Non-image wiki links remain plain text; PDF embeds are not converted.
-- PlantUML requires a compatible Confluence `plantuml` macro.
-- If neither `confluence_url` nor `--page-url` identifies a page, a new page is created.
+- **Publisher missing or publishing says it is not installed:** Open plugin settings and select **Check now**. If prompted, choose **Install**. Confirm that Obsidian can reach GitHub Releases.
+- **Platform unsupported:** Only Linux x64, macOS x64/arm64, and Windows x64 desktop are supported.
+- **Kerberos authentication fails:** Check the selected mode and that Obsidian can access the required Windows login or Kerberos ticket cache. For cache mode, check the Kerberos environment and ticket with your organization's instructions.
+- **macOS blocks the publisher:** Gatekeeper may block the unsigned download. The plugin does not bypass that protection; follow your organization's approved process.
+- **Confluence rejects publishing:** Verify the base URL, Space key, parent ID, and Kerberos access.
 
-## Releases
-
-Version numbers are derived from Git tags such as `v0.1.0`. Publishing a GitHub Release also uploads the supported platform-specific wheels to PyPI using GitHub Actions Trusted Publishing; no PyPI API token is used. The one-time PyPI Trusted Publisher configuration must match this repository, the workflow filename `.github/workflows/publish.yml`, and the `pypi` environment.
-
-GitHub Releases continue to provide downloadable Linux, macOS, and Windows binaries and checksums. Direct binary download with SHA256 verification is an alternative to installing from PyPI.
+For standalone CLI details, see [README-CLI.md](README-CLI.md).

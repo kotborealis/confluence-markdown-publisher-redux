@@ -1,0 +1,212 @@
+.opc-publish-modal {
+  box-sizing: border-box;
+  width: min(620px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+/* Obsidian sizes the outer .modal separately from .modal-content. Constrain
+   both boxes, including their padding/borders, on narrow desktop/mobile views. */
+.modal-container .modal:has(.opc-publish-modal) {
+  box-sizing: border-box;
+  width: min(620px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  min-width: 0;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+}
+
+.modal-container .modal:has(.opc-publish-modal) .modal-content {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+}
+
+.opc-publish-body {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: clamp(0.85rem, 4vw, 1.8rem);
+}
+
+.opc-publish-modal h2 {
+  margin-bottom: 1.1rem;
+  letter-spacing: -0.025em;
+}
+
+.opc-publish-heading::before {
+  content: "";
+  display: block;
+  width: 2.4rem;
+  height: 3px;
+  margin-bottom: 0.8rem;
+  border-radius: 99px;
+  background: var(--interactive-accent);
+}
+
+.opc-publish-summary {
+  min-width: 0;
+  display: grid;
+  gap: 0.65rem;
+  padding: 1rem;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  box-shadow: inset 3px 0 0 var(--interactive-accent);
+}
+
+.opc-publish-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.36fr) minmax(0, 1fr);
+  gap: 1rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.opc-publish-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.opc-publish-row strong {
+  color: var(--text-muted);
+  font-weight: var(--font-medium);
+}
+
+.opc-publish-status {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 1.5em;
+  margin-top: 1rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-s);
+  color: var(--text-normal);
+}
+
+.opc-publish-status.is-running {
+  background: var(--background-secondary);
+}
+
+.opc-publish-status.is-error {
+  color: var(--text-error);
+  background: var(--background-modifier-error);
+}
+
+.opc-publish-spinner {
+  display: none;
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  border: 2px solid var(--background-modifier-border);
+  border-top-color: var(--interactive-accent);
+  border-radius: 50%;
+}
+
+.is-running .opc-publish-spinner {
+  display: inline-block;
+  animation: opc-publish-spin 0.8s linear infinite;
+}
+
+@keyframes opc-publish-spin {
+  to { transform: rotate(360deg); }
+}
+
+.opc-publish-output {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(240px, 30dvh);
+  min-width: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.9rem;
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-smaller);
+}
+
+.opc-publish-result-link {
+  display: grid;
+  gap: 0.55rem;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-medium);
+}
+
+.opc-publish-result-link a {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--text-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.opc-publish-result-link a:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 3px;
+}
+
+.opc-publish-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1.25rem;
+  padding: 0.5rem 0;
+  background: var(--modal-background, var(--background-primary));
+}
+
+.opc-publish-actions > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 620px) {
+  .modal-container .modal:has(.opc-publish-modal) .opc-publish-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .modal-container .modal:has(.opc-publish-modal) {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .modal-container .modal:has(.opc-publish-modal) .modal-content {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .opc-publish-actions {
+    justify-content: stretch;
+  }
+
+  .opc-publish-actions button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-running .opc-publish-spinner {
+    animation: none;
+    border-top-color: var(--interactive-accent);
+  }
+}
