@@ -115,7 +115,7 @@ setup(
     description="Publish Obsidian-flavored Markdown to Confluence using the Go CLI",
     long_description=Path("README-CLI.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
-    license="WTFPL",
+    license="MIT",
     license_files=("LICENSE",),
     python_requires=">=3.10",
     package_dir={"": "python"},

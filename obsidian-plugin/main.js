@@ -181,6 +181,7 @@ class PublishModal extends Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.empty();
+    this.modalEl.addClass('opc-publish-modal-window');
     contentEl.addClass('opc-publish-modal');
     const body = contentEl.createDiv({ cls: 'opc-publish-body' });
     const heading = new Setting(body).setName('Publishing to Confluence').setHeading();

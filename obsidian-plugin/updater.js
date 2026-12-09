@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 
 const OWNER = 'kotborealis';
-const REPO = 'obsidian-publish-confluence';
+const REPO = 'confluence-markdown-publisher-redux';
 const API_ROOT = `https://api.github.com/repos/${OWNER}/${REPO}`;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_BINARY_BYTES = 100 * 1024 * 1024;
@@ -155,7 +155,20 @@ function compareVersions(a, b) {
 function getInstalledBinaryPath(plugin) {
   try {
     return installedCandidates(plugin).find(file => {
-      try { return fs.statSync(file).isFile(); } catch (_) { return false; }
+      try {
+        const digest = path.basename(path.dirname(file));
+        if (fs.lstatSync(file).isSymbolicLink()) return false;
+        const noFollow = fs.constants.O_NOFOLLOW || 0;
+        const descriptor = fs.openSync(file, fs.constants.O_RDONLY | noFollow);
+        try {
+          const stats = fs.fstatSync(descriptor);
+          if (!stats.isFile()) return false;
+          const actualDigest = crypto.createHash('sha256').update(fs.readFileSync(descriptor)).digest('hex');
+          return actualDigest === digest;
+        } finally {
+          fs.closeSync(descriptor);
+        }
+      } catch (_) { return false; }
     }) || null;
   } catch (_) {
     return null;

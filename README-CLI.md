@@ -1,7 +1,7 @@
 # obsidian-publish-confluence
 
-[![Build](https://github.com/kotborealis/obsidian-publish-confluence/actions/workflows/build.yml/badge.svg)](https://github.com/kotborealis/obsidian-publish-confluence/actions/workflows/build.yml)
-[![License: WTFPL](https://img.shields.io/badge/license-WTFPL-brightgreen.svg)](LICENSE)
+[![Build](https://github.com/kotborealis/confluence-markdown-publisher-redux/actions/workflows/build.yml/badge.svg)](https://github.com/kotborealis/confluence-markdown-publisher-redux/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen.svg)](LICENSE)
 
 A Go CLI for publishing Obsidian-flavored Markdown to Confluence Data Center and Server.
 Release binaries are available for Linux, macOS, and Windows.
@@ -24,13 +24,13 @@ python -m pip install obsidian-publish-confluence
 
 The package installs a platform-specific wheel containing the Go CLI binary and a minimal Python console launcher. The Python wrapper is packaging glue only; publishing logic remains in Go. Wheels are provided for Linux amd64, macOS 13+ Intel amd64, macOS 13+ Apple Silicon arm64, and Windows amd64. These are `py3-none` wheels with a platform tag, not universal wheels. Other targets and source installs are not promised.
 
-Download the binary for your operating system and architecture from the project's [GitHub Releases](https://github.com/kotborealis/obsidian-publish-confluence/releases). Verify it against the `SHA256SUMS` file published with that release before running it.
+Download the binary for your operating system and architecture from the project's [GitHub Releases](https://github.com/kotborealis/confluence-markdown-publisher-redux/releases). Verify it against the `SHA256SUMS` file published with that release before running it.
 
 To build or install from source (Go 1.20 or newer):
 
 ```bash
-git clone https://github.com/kotborealis/obsidian-publish-confluence.git
-cd obsidian-publish-confluence
+git clone https://github.com/kotborealis/confluence-markdown-publisher-redux.git
+cd confluence-markdown-publisher-redux
 go build -o obsidian-publish-confluence ./cmd/obsidian-publish-confluence
 # Or install into the Go bin directory:
 go install ./cmd/obsidian-publish-confluence

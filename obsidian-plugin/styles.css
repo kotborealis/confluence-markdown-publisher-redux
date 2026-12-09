@@ -11,7 +11,7 @@
 
 /* Obsidian sizes the outer .modal separately from .modal-content. Constrain
    both boxes, including their padding/borders, on narrow desktop/mobile views. */
-.modal-container .modal:has(.opc-publish-modal) {
+.modal-container .modal.opc-publish-modal-window {
   box-sizing: border-box;
   width: min(620px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
@@ -20,7 +20,7 @@
   overflow: hidden;
 }
 
-.modal-container .modal:has(.opc-publish-modal) .modal-content {
+.modal-container .modal.opc-publish-modal-window .modal-content {
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
@@ -155,7 +155,6 @@
   overflow-wrap: anywhere;
   color: var(--text-accent);
   text-decoration: underline;
-  text-decoration-thickness: 1px;
   text-underline-offset: 0.2em;
 }
 
@@ -183,19 +182,19 @@
 }
 
 @media (max-width: 620px) {
-  .modal-container .modal:has(.opc-publish-modal) .opc-publish-row {
+  .modal-container .modal.opc-publish-modal-window .opc-publish-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 480px) {
-  .modal-container .modal:has(.opc-publish-modal) {
+  .modal-container .modal.opc-publish-modal-window {
     width: calc(100vw - 24px);
     max-width: calc(100vw - 24px);
     max-height: calc(100dvh - 24px);
   }
 
-  .modal-container .modal:has(.opc-publish-modal) .modal-content {
+  .modal-container .modal.opc-publish-modal-window .modal-content {
     max-height: calc(100dvh - 24px);
   }
 

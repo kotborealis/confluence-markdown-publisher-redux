@@ -52,8 +52,8 @@ async function run() {
   }
   const assetName = `obsidian-publish-confluence-${tag}-${info.asset}${info.executable.endsWith('.exe') ? '.exe' : ''}`;
   const urls = {
-    [`https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag}/${assetName}`]: payload,
-    [`https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag}/SHA256SUMS`]:
+    [`https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag}/${assetName}`]: payload,
+    [`https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag}/SHA256SUMS`]:
       Buffer.from(`${digest}  ${assetName}\n`),
   };
   const plugin = {
@@ -80,25 +80,33 @@ async function run() {
   const name2 = updater.binaryAssetName(tag2, info);
   const payload2 = Buffer.from('new verified executable');
   const digest2 = crypto.createHash('sha256').update(payload2).digest('hex');
-  urls[`https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag2}/${name2}`] = payload2;
-  urls[`https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag2}/SHA256SUMS`] =
+  urls[`https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag2}/${name2}`] = payload2;
+  urls[`https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag2}/SHA256SUMS`] =
     Buffer.from(`${digest2}  ${name2}\n`);
   const installed2 = await updater.installRelease(plugin, {
     tag: tag2, version: '1.2.4', platform: info.key, assetName: name2,
-    assetUrl: `https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag2}/${name2}`,
-    checksumUrl: `https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag2}/SHA256SUMS`,
+    assetUrl: `https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag2}/${name2}`,
+    checksumUrl: `https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag2}/SHA256SUMS`,
   });
   assert.notEqual(installed2, oldBinary);
   assert.equal(fs.existsSync(oldBinary), true);
   assert.equal(updater.getInstalledBinaryPath(plugin), installed2);
+  fs.unlinkSync(oldBinary);
+  fs.writeFileSync(installed2, Buffer.from('tampered executable'));
+  assert.equal(updater.getInstalledBinaryPath(plugin), null);
+  fs.unlinkSync(installed2);
+  const symlinkTarget = path.join(path.dirname(installed2), 'symlink-target');
+  fs.writeFileSync(symlinkTarget, payload2);
+  fs.symlinkSync(symlinkTarget, installed2);
+  assert.equal(updater.getInstalledBinaryPath(plugin), null);
 
   const badPlugin = { requestUrl: async ({ url }) => ({
     status: 200, arrayBuffer: url.endsWith('SHA256SUMS') ? Buffer.from(`${'0'.repeat(64)}  ${name2}\n`) : payload2,
   }) };
   await assert.rejects(() => updater.installRelease(badPlugin, {
     tag: tag2, version: '1.2.4', platform: info.key, assetName: name2,
-    assetUrl: `https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag2}/${name2}`,
-    checksumUrl: `https://github.com/kotborealis/obsidian-publish-confluence/releases/download/${tag2}/SHA256SUMS`,
+    assetUrl: `https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag2}/${name2}`,
+    checksumUrl: `https://github.com/kotborealis/confluence-markdown-publisher-redux/releases/download/${tag2}/SHA256SUMS`,
   }), /SHA256 verification failed/);
   console.log('plugin mechanics tests passed');
 }
