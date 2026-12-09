@@ -107,7 +107,7 @@ jobs:
           if [[ "$GOOS" == "windows" ]]; then
             binary="${binary}.exe"
           fi
-          go build -trimpath -ldflags="-s -w" -o "$binary" ./cmd/obsidian-publish-confluence
+          go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$binary" ./cmd/obsidian-publish-confluence
 
           if [[ "$GOOS" == "linux" ]]; then
             if readelf -l "$binary" | grep -q 'INTERP'; then
@@ -215,44 +215,53 @@ jobs:
           path: dist/wheels
           merge-multiple: true
 
-      - name: Generate binary hashes
+      - name: Verify committed binary hashes
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          mkdir -p dist
           python - <<'PY'
           import hashlib
           import json
           import os
+          import re
           from pathlib import Path
 
           tag = os.environ["RELEASE_TAG"]
           binary_dir = Path("dist/bin")
-          suffixes = {
-              "linux-amd64": "linux-amd64",
-              "darwin-amd64": "darwin-amd64",
-              "darwin-arm64": "darwin-arm64",
-              "windows-amd64": "windows-amd64",
+          expected = {
+              "linux-amd64": f"obsidian-publish-confluence-v{tag}-linux-amd64",
+              "darwin-amd64": f"obsidian-publish-confluence-v{tag}-darwin-amd64",
+              "darwin-arm64": f"obsidian-publish-confluence-v{tag}-darwin-arm64",
+              "windows-amd64": f"obsidian-publish-confluence-v{tag}-windows-amd64.exe",
           }
-          hashes = {}
-          for key, suffix in suffixes.items():
-              name = f"obsidian-publish-confluence-v{tag}-{suffix}"
-              if key == "windows-amd64":
-                  name += ".exe"
+          hash_file = Path("obsidian-plugin/binary-hashes.json")
+          if not hash_file.is_file():
+              raise SystemExit(f"Committed binary hash file is missing: {hash_file}")
+          try:
+              hashes = json.loads(hash_file.read_text(encoding="utf-8"))
+          except (OSError, json.JSONDecodeError) as error:
+              raise SystemExit(f"Could not read {hash_file}: {error}")
+          if not isinstance(hashes, dict) or set(hashes) != set(expected):
+              raise SystemExit(
+                  f"{hash_file} must contain exactly these platform keys: "
+                  f"{', '.join(expected)}"
+              )
+          for key, name in expected.items():
+              digest = hashes[key]
+              if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                  raise SystemExit(f"Invalid SHA256 value for {key} in {hash_file}")
               path = binary_dir / name
               if not path.is_file():
                   raise SystemExit(f"Missing release binary: {path}")
-              hashes[key] = hashlib.sha256(path.read_bytes()).hexdigest()
-
-          Path("dist/binary-hashes.json").write_text(
-              json.dumps(hashes, indent=2) + "\n", encoding="utf-8"
-          )
+              actual = hashlib.sha256(path.read_bytes()).hexdigest()
+              if actual != digest:
+                  raise SystemExit(
+                      f"SHA256 mismatch for {key}: committed {digest}, downloaded {actual}"
+                  )
           PY
 
       - name: Build and smoke-test Obsidian plugin
-        env:
-          OPC_BINARY_HASHES_FILE: dist/binary-hashes.json
         run: |
           npm ci
           npm run build

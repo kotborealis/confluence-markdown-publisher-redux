@@ -47,12 +47,22 @@ try {
   assert.match(bundle, /target: ['"]_blank['"]/);
   assert.match(bundle, /rel: ['"]noopener noreferrer['"]/);
   assert.doesNotMatch(bundle, /preventDefault|openExternal/);
-  if (process.env.OPC_BINARY_HASHES_FILE) {
-    const hashes = JSON.parse(fs.readFileSync(process.env.OPC_BINARY_HASHES_FILE, 'utf8'));
-    assert.match(bundle, /define_OPC_BINARY_HASHES_default = \{/);
+  const hashesFile = process.env.OPC_BINARY_HASHES_FILE ||
+    path.resolve(__dirname, 'binary-hashes.json');
+  const hasHashesFile = Boolean(process.env.OPC_BINARY_HASHES_FILE) || fs.existsSync(hashesFile);
+  const hashes = hasHashesFile ? JSON.parse(fs.readFileSync(hashesFile, 'utf8')) : {};
+  const requiredHashKeys = ['linux-amd64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64'];
+  assert.match(bundle, /define_OPC_BINARY_HASHES_default = \{/);
+  if (hasHashesFile) {
+    assert.deepEqual(Object.keys(hashes).sort(), requiredHashKeys.slice().sort());
     for (const [platform, digest] of Object.entries(hashes)) {
-      assert(bundle.includes(`"${platform}": "${digest}"`), `bundle is missing the ${platform} publisher hash`);
+      assert.match(digest, /^[a-fA-F0-9]{64}$/);
+      assert(bundle.includes(`"${platform}": "${digest.toLowerCase()}"`),
+        `bundle is missing the ${platform} publisher hash`);
     }
+  } else {
+    assert.match(bundle, /define_OPC_BINARY_HASHES_default = \{\}/,
+      'candidate builds without the committed hash map must embed no hashes');
   }
   console.log('plugin bundle smoke test passed');
 } finally {

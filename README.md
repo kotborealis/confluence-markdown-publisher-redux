@@ -84,7 +84,7 @@ Publishing requires HTTPS with normal TLS certificate verification. The macOS pu
 
 After approval for the Community plugins directory, install and enable **Confluence Markdown Publisher Redux** from Obsidian's **Community plugins** browser.
 
-For local testing, run `npm ci` from the repository root, then run `npm run build`. Copy the complete generated plugin package into your vault's `.obsidian/plugins/confluence-markdown-publisher-redux/` folder:
+For local testing, run `npm ci` from the repository root, then run `npm run build`. The build embeds the four publisher SHA-256 values from `obsidian-plugin/binary-hashes.json` when that committed map exists. `OPC_BINARY_HASHES_FILE` can explicitly select a validated map; without a committed map, local candidate builds embed no hashes and cannot install publisher binaries. Copy the complete generated plugin package into your vault's `.obsidian/plugins/confluence-markdown-publisher-redux/` folder:
 
 ```sh
 mkdir -p "/path/to/vault/.obsidian/plugins/confluence-markdown-publisher-redux"

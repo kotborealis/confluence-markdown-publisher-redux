@@ -1,0 +1,126 @@
+name: Prepare binary hashes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}/${{ matrix.arch }} binary
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            os: linux
+            arch: amd64
+            suffix: linux-amd64
+          - runner: macos-15-intel
+            os: darwin
+            arch: amd64
+            suffix: darwin-amd64
+          - runner: macos-26
+            os: darwin
+            arch: arm64
+            suffix: darwin-arm64
+          - runner: windows-latest
+            os: windows
+            arch: amd64
+            suffix: windows-amd64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+
+      - name: Build raw release binary
+        shell: bash
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+          GO111MODULE: "on"
+          TARGET_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./manifest.json').version")"
+          binary="dist/bin/obsidian-publish-confluence-v${version}-${TARGET_SUFFIX}"
+          if [[ "$GOOS" == "windows" ]]; then
+            binary="${binary}.exe"
+          fi
+          mkdir -p dist/bin
+          go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$binary" ./cmd/obsidian-publish-confluence
+
+      - name: Upload raw binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prepare-binary-${{ matrix.suffix }}
+          path: dist/bin/*
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    name: Aggregate binary hashes
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download raw binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: prepare-binary-*
+          path: dist/bin
+          merge-multiple: true
+
+      - name: Generate and validate hash map
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import re
+          from pathlib import Path
+
+          version = json.loads(Path("manifest.json").read_text(encoding="utf-8"))["version"]
+          expected = {
+              "linux-amd64": f"obsidian-publish-confluence-v{version}-linux-amd64",
+              "darwin-amd64": f"obsidian-publish-confluence-v{version}-darwin-amd64",
+              "darwin-arm64": f"obsidian-publish-confluence-v{version}-darwin-arm64",
+              "windows-amd64": f"obsidian-publish-confluence-v{version}-windows-amd64.exe",
+          }
+          binary_dir = Path("dist/bin")
+          binaries = {path.name for path in binary_dir.iterdir() if path.is_file()}
+          if binaries != set(expected.values()):
+              raise SystemExit(
+                  f"Expected exactly {sorted(expected.values())}; found {sorted(binaries)}"
+              )
+
+          hashes = {
+              key: hashlib.sha256((binary_dir / name).read_bytes()).hexdigest()
+              for key, name in expected.items()
+          }
+          if set(hashes) != set(expected) or any(
+              not re.fullmatch(r"[0-9a-f]{64}", digest) for digest in hashes.values()
+          ):
+              raise SystemExit("Generated hash map failed schema validation")
+          Path("binary-hashes.json").write_text(
+              json.dumps(hashes, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Upload binary hash map
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-hashes
+          path: binary-hashes.json
+          if-no-files-found: error
+          retention-days: 7

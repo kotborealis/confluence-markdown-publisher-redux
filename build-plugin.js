@@ -5,12 +5,13 @@ const fs = require('fs');
 
 const requiredHashKeys = ['linux-amd64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64'];
 let binaryHashes = {};
-if (process.env.OPC_BINARY_HASHES_FILE) {
-  const parsed = JSON.parse(fs.readFileSync(process.env.OPC_BINARY_HASHES_FILE, 'utf8'));
+const hashesFile = process.env.OPC_BINARY_HASHES_FILE || 'obsidian-plugin/binary-hashes.json';
+if (process.env.OPC_BINARY_HASHES_FILE || fs.existsSync(hashesFile)) {
+  const parsed = JSON.parse(fs.readFileSync(hashesFile, 'utf8'));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
       Object.keys(parsed).length !== requiredHashKeys.length ||
       requiredHashKeys.some(key => typeof parsed[key] !== 'string' || !/^[a-fA-F0-9]{64}$/.test(parsed[key]))) {
-    throw new Error('OPC_BINARY_HASHES_FILE must contain a SHA-256 map for all supported publisher platforms');
+    throw new Error(`${hashesFile} must contain a SHA-256 map for all supported publisher platforms`);
   }
   binaryHashes = Object.fromEntries(requiredHashKeys.map(key => [key, parsed[key].toLowerCase()]));
 }
