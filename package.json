@@ -1,6 +1,6 @@
 {
   "name": "obsidian-publish-confluence",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "private": true,
   "description": "Obsidian plugin bundle build",
   "scripts": {

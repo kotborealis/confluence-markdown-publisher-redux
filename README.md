@@ -62,6 +62,23 @@ Other operating systems and architectures are not supported.
 
 The publisher inherits Obsidian's environment, including authentication-related variables. HTTPS with normal TLS certificate verification is required; insecure TLS is not supported. Authentication does not silently fall back to another mode. In the plugin, passwords and tokens are saved through Obsidian SecretStorage; only their secret IDs are stored in plugin settings data. Do not store credentials as plaintext settings.
 
+## Note frontmatter
+
+You can set publishing metadata in a note's YAML frontmatter:
+
+```yaml
+---
+confluence_url: "https://confluence.example.com/pages/viewpage.action?pageId=12345"
+space: TEAM
+parent-id: "67890"
+notify_watchers: false
+---
+```
+
+- **`confluence_url`** associates the note with an existing Confluence page. Publishing updates that page instead of creating a new one. Without an associated page URL, publishing creates a new page.
+- **`space`** and **`parent-id`** choose the destination for a new page. When set in the note, each value overrides the corresponding space key or parent page ID configured in the plugin or CLI. If omitted, the configured value is used. These fields do not change the destination of an existing page associated through `confluence_url`.
+- **`notify_watchers`** controls watcher notifications. Set it to the YAML boolean `false` for quiet publication; it defaults to `true` when omitted.
+
 ## Publisher installation, privacy, and security
 
 When installing the publisher, the plugin downloads the platform binary for the exact version of the installed plugin from this project's GitHub Releases. Its SHA-256 is embedded in the plugin bundle and checked before installation and execution; the plugin does not look up a latest release or download a checksum manifest. This detects a mismatched or modified binary, but is **not an independent publisher signature** and relies on the integrity of the plugin bundle distribution.

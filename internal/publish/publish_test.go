@@ -49,6 +49,111 @@ func TestDryRunDoesNotInvokeHelpersOrWriteFrontmatter(t *testing.T) {
 	}
 }
 
+func TestPublishUsesFrontmatterDestinationOverrides(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(note, []byte("---\nspace: 'NOTE'\nparent-id: \"456\"\nnotify_watchers: false\n---\n# Hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: "https://example.test", Space: "DEFAULT", ParentID: "123", AuthMode: "basic", Username: "u", Password: "p"})
+	p.Info = func(string) {}
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.Method == http.MethodGet && req.URL.Path == "/rest/api/content/456":
+			return response(200, `{}`), nil
+		case req.Method == http.MethodPost && req.URL.Path == "/rest/api/content":
+			if req.URL.Query().Get("notifyWatchers") != "false" {
+				t.Fatalf("create query = %s; expected quiet publish", req.URL.RawQuery)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body["space"].(map[string]any)["key"] != "NOTE" {
+				t.Fatalf("create space = %#v", body["space"])
+			}
+			if body["ancestors"].([]any)[0].(map[string]any)["id"] != float64(456) {
+				t.Fatalf("create ancestors = %#v", body["ancestors"])
+			}
+			return response(200, `{"id":"789"}`), nil
+		default:
+			t.Fatalf("unexpected request %s %s", req.Method, req.URL)
+			return nil, nil
+		}
+	})
+	got, err := p.Publish(note, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://example.test/spaces/NOTE/pages/789"; got != want {
+		t.Fatalf("Publish URL = %q, want %q", got, want)
+	}
+}
+
+func TestPublishNoteDestinationCanSubstituteBlankDefaults(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(note, []byte("---\nspace: NOTE\nparent-id: 456\n---\n# Hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: "https://example.test", AuthMode: "basic", Username: "u", Password: "p"})
+	p.Info = func(string) {}
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet && req.URL.Path == "/rest/api/content/456" {
+			return response(200, `{}`), nil
+		}
+		if req.Method == http.MethodPost && req.URL.Path == "/rest/api/content" {
+			return response(200, `{"id":"789"}`), nil
+		}
+		t.Fatalf("unexpected request %s %s", req.Method, req.URL)
+		return nil, nil
+	})
+	got, err := p.Publish(note, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://example.test/spaces/NOTE/pages/789"; got != want {
+		t.Fatalf("Publish URL = %q, want %q", got, want)
+	}
+}
+
+func TestPublishFallsBackToConfiguredDestination(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(note, []byte("# Hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: "https://example.test", Space: "DEFAULT", ParentID: "123"})
+	p.Info = func(string) {}
+	p.Client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet && req.URL.Path == "/rest/api/content/123" {
+			return response(200, `{}`), nil
+		}
+		if req.Method == http.MethodPost && req.URL.Path == "/rest/api/content" {
+			if req.URL.RawQuery != "" {
+				t.Fatalf("default notify query = %s; expected no query", req.URL.RawQuery)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body["space"].(map[string]any)["key"] != "DEFAULT" {
+				t.Fatalf("create space = %#v", body["space"])
+			}
+			if body["ancestors"].([]any)[0].(map[string]any)["id"] != float64(123) {
+				t.Fatalf("create ancestors = %#v", body["ancestors"])
+			}
+			return response(200, `{"id":"789"}`), nil
+		}
+		t.Fatalf("unexpected request %s %s", req.Method, req.URL)
+		return nil, nil
+	})
+	got, err := p.Publish(note, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://example.test/spaces/DEFAULT/pages/789"; got != want {
+		t.Fatalf("Publish URL = %q, want %q", got, want)
+	}
+}
+
 func TestConfigFromEnvAuthModeDefaultsAndReadsEnvironment(t *testing.T) {
 	t.Setenv(envPrefix+"_AUTH_MODE", "")
 	if got := ConfigFromEnv().AuthMode; got != "auto" {
@@ -358,7 +463,7 @@ func TestPublishCreatesPageWithDoerAndSavesMapping(t *testing.T) {
 
 func TestPublishUpdatesMappedPageWithDoerAndSavesMapping(t *testing.T) {
 	note := filepath.Join(t.TempDir(), "note.md")
-	if err := os.WriteFile(note, []byte("---\nconfluence_url: https://example.test/pages/999\nnotify_watchers: false\n---\n# Updated\n"), 0600); err != nil {
+	if err := os.WriteFile(note, []byte("---\nconfluence_url: https://example.test/spaces/ORIGINAL/pages/999\nspace: OTHER\nnotify_watchers: false\n---\n# Updated\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	p := New(Config{BaseURL: "https://example.test", Space: "SYN", ParentID: "123"})
@@ -397,7 +502,7 @@ func TestPublishUpdatesMappedPageWithDoerAndSavesMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantURL := "https://example.test/spaces/SYN/pages/999"
+	wantURL := "https://example.test/spaces/ORIGINAL/pages/999"
 	if got != wantURL {
 		t.Fatalf("published URL = %q, want %q", got, wantURL)
 	}

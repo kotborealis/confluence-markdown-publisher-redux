@@ -1,6 +1,7 @@
 const { Plugin, PluginSettingTab, Setting, Notice, Modal, FileSystemAdapter, SecretComponent } = require('obsidian');
 const updater = require('./updater');
 const publisher = require('./publisher');
+const { resolveNoteOptions } = require('./note-options');
 const BINARY_HASHES = typeof __OPC_BINARY_HASHES__ === 'undefined' ? {} : __OPC_BINARY_HASHES__;
 
 const DEFAULT_SETTINGS = {
@@ -55,11 +56,6 @@ class ConfluencePublishPlugin extends Plugin {
 
   async publish(file) {
     const { baseUrl, space, parentId, authMode } = this.settings;
-    if (!baseUrl.trim() || !space.trim() || !parentId.trim()) {
-      new Notice('Set the Confluence base URL, Space key, and parent ID in plugin settings.');
-      return;
-    }
-
     const adapter = this.app.vault.adapter;
     if (!(adapter instanceof FileSystemAdapter)) {
       new Notice('Publishing requires a local filesystem vault. This vault adapter is not supported.');
@@ -68,16 +64,25 @@ class ConfluencePublishPlugin extends Plugin {
     // FileSystemAdapter.getFullPath preserves the real local path required by the CLI.
     const absolutePath = adapter.getFullPath(file.path);
     const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
-    const pageUrl = typeof frontmatter.confluence_url === 'string' ? frontmatter.confluence_url.trim() : '';
+    const noteOptions = resolveNoteOptions(frontmatter, this.settings);
+    const { space: effectiveSpace, parentId: effectiveParentId, pageUrl, notifyWatchers } = noteOptions;
+    if (!baseUrl.trim() || !effectiveSpace || !effectiveParentId) {
+      new Notice('Set the Confluence base URL and provide a Space key and parent ID in plugin defaults or this note’s frontmatter.');
+      return;
+    }
+    const publishSettings = { ...this.settings, space: effectiveSpace, parentId: effectiveParentId };
     const modal = new PublishModal(this.app, {
-      file, baseUrl, space, parentId, authMode, pageUrl,
-      publish: () => this.runPublish(file, absolutePath, modal, authMode),
+      file, baseUrl, space: effectiveSpace, parentId: effectiveParentId, authMode, pageUrl,
+      spaceSource: noteOptions.spaceSource,
+      parentSource: noteOptions.parentSource,
+      notifyWatchers,
+      publish: () => this.runPublish(file, absolutePath, modal, authMode, publishSettings, notifyWatchers),
     });
     modal.open();
     modal.startPublish();
   }
 
-  async runPublish(file, absolutePath, modal, authMode) {
+  async runPublish(file, absolutePath, modal, authMode, publishSettings = this.settings, notifyWatchers = true) {
     let credentials;
     try {
       if (authMode === 'basic' || authMode === 'pat') {
@@ -96,7 +101,9 @@ class ConfluencePublishPlugin extends Plugin {
       const result = await this.withBinaryLock(async () => {
         const binaryPath = updater.getInstalledBinaryPath(this, this.manifest.version, BINARY_HASHES);
         if (!binaryPath) throw new Error('The publisher matching this plugin version is not installed. Install it from plugin settings first.');
-        return publisher.publishNote(this, absolutePath, credentials, this.manifest.version, BINARY_HASHES);
+        const publishPlugin = Object.create(this);
+        publishPlugin.settings = publishSettings;
+        return publisher.publishNote(publishPlugin, absolutePath, credentials, this.manifest.version, BINARY_HASHES);
       });
       const redact = (value) => {
         let safe = String(value || '');
@@ -181,7 +188,7 @@ class PublishModal extends Modal {
     const body = contentEl.createDiv({ cls: 'opc-publish-body' });
     const heading = new Setting(body).setName('Publishing to Confluence').setHeading();
     heading.settingEl.addClass('opc-publish-heading');
-    const { file, baseUrl, space, parentId, authMode, pageUrl } = this.details;
+    const { file, baseUrl, space, parentId, authMode, pageUrl, spaceSource, parentSource, notifyWatchers } = this.details;
     const summary = body.createDiv({ cls: 'opc-publish-summary' });
     const row = (label, value) => {
       const line = summary.createDiv({ cls: 'opc-publish-row' });
@@ -191,10 +198,11 @@ class PublishModal extends Modal {
     row('Publishing', file.basename);
     row('Path', file.path);
     row('Confluence', baseUrl);
-    row('Space key', space);
-    row('Parent page ID', parentId);
+    row('Space key', `${space}${spaceSource === 'note' ? ' · note override' : ' · default'}`);
+    row('Parent page ID', `${parentId}${parentSource === 'note' ? ' · note override' : ' · default'}`);
     row('Authentication', ({ auto: 'Automatic', sspi: 'Windows SSO (SSPI)', ccache: 'Kerberos ticket cache', basic: 'Username and password', pat: 'Personal access token' })[authMode] || authMode);
     row('Action', pageUrl ? `Update existing page (${pageUrl})` : 'Create a new page');
+    row('Notifications', notifyWatchers === false ? 'Watchers will not be notified' : 'Watchers will be notified');
     this.status = body.createDiv({ cls: 'opc-publish-status', attr: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' } });
     this.status.createSpan({ cls: 'opc-publish-spinner', attr: { 'aria-hidden': 'true' } });
     this.statusText = this.status.createSpan({ cls: 'opc-publish-status-text' });
@@ -304,8 +312,8 @@ class ConfluenceSettingTab extends PluginSettingTab {
       this.secretSetting(containerEl, 'Personal access token', 'Data Center Bearer token, stored securely by Obsidian.', 'patSecretId');
     }
     this.textSetting(containerEl, 'Confluence base URL', 'For example, https://confluence.example.com', 'baseUrl');
-    this.textSetting(containerEl, 'Space key', 'The destination Confluence space', 'space');
-    this.textSetting(containerEl, 'Parent page ID', 'The page under which new notes are created', 'parentId');
+    this.textSetting(containerEl, 'Default space key', 'Used when a note does not set `space` in its frontmatter.', 'space');
+    this.textSetting(containerEl, 'Default parent page ID', 'Used when a note does not set `parent-id` in its frontmatter.', 'parentId');
 
     new Setting(containerEl).setName('Offer publisher install at startup')
       .setDesc('When the matching publisher is missing, offer to download this plugin version. Installation requires your approval.')

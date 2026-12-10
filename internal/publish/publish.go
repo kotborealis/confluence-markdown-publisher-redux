@@ -68,6 +68,9 @@ func notifyQuery(path string, notify bool) string {
 func (p *Publisher) url(id string) string {
 	return strings.TrimRight(p.Config.BaseURL, "/") + "/spaces/" + p.Config.Space + "/pages/" + id
 }
+func (p *Publisher) urlFor(space, id string) string {
+	return strings.TrimRight(p.Config.BaseURL, "/") + "/spaces/" + space + "/pages/" + id
+}
 
 func (p *Publisher) upload(id string, attachments []convert.Attachment) error {
 	if len(attachments) == 0 {
@@ -380,18 +383,22 @@ func (p *Publisher) say(s string) {
 func (p *Publisher) apiURL() string { return strings.TrimRight(p.Config.BaseURL, "/") + "/rest/api" }
 
 func (p *Publisher) requireConfig() error {
-	if p.Config.BaseURL == "" {
+	return requireConfig(p.Config.BaseURL, p.Config.Space, p.Config.ParentID)
+}
+
+func requireConfig(baseURL, space, parentID string) error {
+	if baseURL == "" {
 		return fmt.Errorf("Set %s_BASE_URL or pass --base-url", envPrefix)
 	}
-	if p.Config.Space == "" {
+	if space == "" {
 		return fmt.Errorf("Set %s_SPACE or pass --space", envPrefix)
 	}
-	if p.Config.ParentID == "" {
+	if parentID == "" {
 		return fmt.Errorf("Set %s_PARENT_ID or pass --parent-id", envPrefix)
 	}
-	parentID, err := strconv.ParseUint(p.Config.ParentID, 10, 64)
-	if err != nil || parentID == 0 {
-		return fmt.Errorf("Invalid parent ID %q: expected a positive integer", p.Config.ParentID)
+	parsedParentID, err := strconv.ParseUint(parentID, 10, 64)
+	if err != nil || parsedParentID == 0 {
+		return fmt.Errorf("Invalid parent ID %q: expected a positive integer", parentID)
 	}
 	return nil
 }
@@ -524,35 +531,52 @@ func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
 
 var frontmatter = regexp.MustCompile(`(?s)\A(?:\x{feff})?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\z)`)
 
-func readMeta(path string) (string, bool, error) {
+type noteMetadata struct {
+	pageURL        string
+	space          string
+	parentID       string
+	notifyWatchers bool
+}
+
+func readMetadata(path string) (noteMetadata, error) {
 	b, e := os.ReadFile(path)
 	if e != nil {
-		return "", true, e
+		return noteMetadata{}, e
 	}
+	meta := noteMetadata{notifyWatchers: true}
 	m := frontmatter.FindSubmatch(b)
 	if m == nil {
-		return "", true, nil
+		return meta, nil
 	}
-	var page string
-	notify := true
 	for _, line := range strings.Split(string(m[1]), "\n") {
 		s := strings.TrimSpace(line)
 		if strings.HasPrefix(s, "confluence_url") {
 			q := regexp.MustCompile(`^confluence_url\s*:\s*(.*?)\s*$`).FindStringSubmatch(s)
 			if q == nil {
-				return "", notify, errors.New("Invalid confluence_url in frontmatter")
+				return noteMetadata{}, errors.New("Invalid confluence_url in frontmatter")
 			}
-			page = strings.Trim(strings.TrimSpace(q[1]), "'\"")
-			if page == "" {
-				return "", notify, errors.New("Frontmatter confluence_url cannot be empty")
+			meta.pageURL = strings.Trim(strings.TrimSpace(q[1]), "'\"")
+			if meta.pageURL == "" {
+				return noteMetadata{}, errors.New("Frontmatter confluence_url cannot be empty")
 			}
 		}
 		if q := regexp.MustCompile(`^\s*notify_watchers\s*:\s*(.*?)\s*$`).FindStringSubmatch(line); q != nil {
 			v := strings.ToLower(strings.Trim(strings.SplitN(q[1], "#", 2)[0], "'\" "))
-			notify = v != "false"
+			meta.notifyWatchers = v != "false"
+		}
+		if q := regexp.MustCompile(`^\s*["']?space["']?\s*:\s*(.*?)\s*(?:#.*)?$`).FindStringSubmatch(line); q != nil {
+			meta.space = strings.Trim(strings.TrimSpace(q[1]), "'\"")
+		}
+		if q := regexp.MustCompile(`^\s*["']?parent-id["']?\s*:\s*(.*?)\s*(?:#.*)?$`).FindStringSubmatch(line); q != nil {
+			meta.parentID = strings.Trim(strings.TrimSpace(q[1]), "'\"")
 		}
 	}
-	return page, notify, nil
+	return meta, nil
+}
+
+func readMeta(path string) (string, bool, error) {
+	meta, err := readMetadata(path)
+	return meta.pageURL, meta.notifyWatchers, err
 }
 func pageID(link string) (string, error) {
 	u, e := url.Parse(link)
@@ -598,19 +622,30 @@ func (p *Publisher) saveURL(path, value string) error {
 }
 
 func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, error) {
-	if e := p.requireConfig(); e != nil {
-		return "", e
-	}
 	abs, e := filepath.Abs(path)
 	if e != nil {
+		return "", e
+	}
+	meta, e := readMetadata(abs)
+	if e != nil {
+		return "", e
+	}
+	space, parentID := p.Config.Space, p.Config.ParentID
+	if meta.space != "" {
+		space = meta.space
+	}
+	if meta.parentID != "" {
+		parentID = meta.parentID
+	}
+	if e := requireConfig(p.Config.BaseURL, space, parentID); e != nil {
 		return "", e
 	}
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
 	p.say("Title:       " + title)
-	p.say("Space:       " + p.Config.Space)
-	p.say("Parent ID:   " + p.Config.ParentID)
+	p.say("Space:       " + space)
+	p.say("Parent ID:   " + parentID)
 	p.say("Converting markdown...")
 	result, e := convert.Convert(abs)
 	if e != nil {
@@ -619,12 +654,8 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 	if result.Body == "" {
 		return "", errors.New("Conversion produced empty body")
 	}
-	metaURL, notify, e := readMeta(abs)
-	if e != nil {
-		return "", e
-	}
 	if pageURL == "" {
-		pageURL = metaURL
+		pageURL = meta.pageURL
 	}
 	id := ""
 	if pageURL != "" {
@@ -679,7 +710,7 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 			p.Client = client
 		}
 	}
-	_, status, e := p.request(http.MethodGet, p.apiURL()+"/content/"+p.Config.ParentID, nil, "", nil)
+	_, status, e := p.request(http.MethodGet, p.apiURL()+"/content/"+parentID, nil, "", nil)
 	if e != nil {
 		return "", e
 	}
@@ -714,7 +745,7 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 			}
 			updated := preserveComments(old, result.Body, p.say)
 			ver, _ := strconv.Atoi(v)
-			r, e := p.send("PUT", notifyQuery("/content/"+id, notify), map[string]any{"id": id, "type": "page", "title": existingTitle, "version": map[string]int{"number": ver + 1}, "body": map[string]any{"storage": map[string]string{"value": updated, "representation": "storage"}}})
+			r, e := p.send("PUT", notifyQuery("/content/"+id, meta.notifyWatchers), map[string]any{"id": id, "type": "page", "title": existingTitle, "version": map[string]int{"number": ver + 1}, "body": map[string]any{"storage": map[string]string{"value": updated, "representation": "storage"}}})
 			if e != nil {
 				return "", e
 			}
@@ -726,15 +757,14 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 			if e = p.upload(id, result.Attachments); e != nil {
 				return "", e
 			}
-			pageURL = p.url(id)
 			if e = p.saveURL(abs, pageURL); e != nil {
 				return "", e
 			}
 			return pageURL, nil
 		}
 	}
-	p.say("Creating new page under parent " + p.Config.ParentID + "...")
-	r, e := p.send("POST", notifyQuery("/content", notify), map[string]any{"type": "page", "title": title, "space": map[string]string{"key": p.Config.Space}, "ancestors": []any{map[string]any{"id": integer(p.Config.ParentID)}}, "body": map[string]any{"storage": map[string]string{"value": result.Body, "representation": "storage"}}})
+	p.say("Creating new page under parent " + parentID + "...")
+	r, e := p.send("POST", notifyQuery("/content", meta.notifyWatchers), map[string]any{"type": "page", "title": title, "space": map[string]string{"key": space}, "ancestors": []any{map[string]any{"id": integer(parentID)}}, "body": map[string]any{"storage": map[string]string{"value": result.Body, "representation": "storage"}}})
 	if e != nil {
 		return "", e
 	}
@@ -746,7 +776,7 @@ func (p *Publisher) Publish(path, title, pageURL string, dry bool) (string, erro
 	if e = p.upload(id, result.Attachments); e != nil {
 		return "", e
 	}
-	pageURL = p.url(id)
+	pageURL = p.urlFor(space, id)
 	if e = p.saveURL(abs, pageURL); e != nil {
 		return "", e
 	}

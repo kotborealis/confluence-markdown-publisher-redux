@@ -8,8 +8,17 @@ const path = require('path');
 const envKeys = ['LOCALAPPDATA', 'XDG_DATA_HOME', 'HOME', 'USERPROFILE'];
 const originalEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
 const updater = require('./updater');
+const { resolveNoteOptions } = require('./note-options');
 
 async function run() {
+  assert.deepEqual(resolveNoteOptions({ space: ' TEAM ', 'parent-id': '42', confluence_url: ' https://c.test/p/1 ', notify_watchers: false }, { space: '', parentId: '' }), {
+    space: 'TEAM', parentId: '42', spaceSource: 'note', parentSource: 'note',
+    pageUrl: 'https://c.test/p/1', notifyWatchers: false,
+  });
+  assert.deepEqual(resolveNoteOptions({}, { space: 'DOCS', parentId: '7' }), {
+    space: 'DOCS', parentId: '7', spaceSource: 'default', parentSource: 'default',
+    pageUrl: '', notifyWatchers: true,
+  });
   const platforms = [
     ['linux', 'x64', 'linux-amd64'],
     ['darwin', 'x64', 'darwin-amd64'],
