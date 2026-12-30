@@ -19,6 +19,21 @@ func TestRenderMarkdownPreservesXHTMLBreak(t *testing.T) {
 	}
 }
 
+func TestRenderMarkdownPreservesXHTMLVoidTags(t *testing.T) {
+	body := renderMarkdown("---\n\n![alt](image.png)\n\n<hr />\n")
+	if !strings.Contains(body, "<hr />") {
+		t.Errorf("expected raw XHTML void tag in %q", body)
+	}
+	imageStart := strings.Index(body, "<img ")
+	if imageStart < 0 {
+		t.Fatalf("expected Markdown-generated image tag in %q", body)
+	}
+	imageEnd := strings.Index(body[imageStart:], ">")
+	if imageEnd < 2 || body[imageStart+imageEnd-1] != '/' {
+		t.Errorf("Markdown-generated image tag is not XHTML-closed: %q", body[imageStart:])
+	}
+}
+
 func TestRenderMarkdownOmitsNestedListBoundaryNewline(t *testing.T) {
 	body := renderMarkdown("- parent **bold**\n  - child\n")
 	if strings.Contains(body, "\n<ul>") || !strings.Contains(body, "</strong><ul>\n<li>child") {

@@ -3,6 +3,10 @@
 The current CLI and release artifacts are Go-based. Earlier entries record historical
 project changes; Python package publishing is not the current release target.
 
+## 0.1.24 - 2026-12-30
+
+- Fix XHTML serialization of void tags.
+
 ## 0.1.14 - 2026-12-02
 
 - Convert `table-of-contents` fenced blocks to the native Confluence TOC macro.

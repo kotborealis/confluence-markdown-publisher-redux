@@ -52,21 +52,22 @@ func renderMarkdown(text string) string {
 	var rendered bytes.Buffer
 	markdown := goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
-		goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe(), goldmarkhtml.WithHardWraps()),
+		goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe(), goldmarkhtml.WithHardWraps(), goldmarkhtml.WithXHTML()),
 	)
 	if err := markdown.Convert([]byte(strings.ReplaceAll(text, "\r\n", "\n")), &rendered); err != nil {
 		return ""
 	}
-	// Goldmark emits XHTML-style void elements, while Confluence storage expects
-	// HTML-style tags. Raw HTML is intentionally enabled to preserve the
-	// established Python-Markdown behavior.
-	body := strings.ReplaceAll(rendered.String(), " />", ">")
+	// Keep Goldmark's XHTML-style serialization of void elements. Raw HTML is
+	// intentionally enabled, so removing the closing slash broadly would also
+	// make raw and Markdown-generated void tags invalid in Confluence storage.
+	body := rendered.String()
 	// Goldmark separates a list item from its nested list with a source
 	// newline. Python-Markdown serializes that list boundary without a tail.
 	body = strings.ReplaceAll(body, "\n<ul>", "<ul>")
 	body = strings.ReplaceAll(body, "\n<ol>", "<ol>")
-	// Confluence's storage parser requires the XHTML-style <br/> spelling.
+	// Confluence's storage parser requires the compact XHTML-style <br/> spelling.
 	body = strings.ReplaceAll(body, "<br>", "<br/>")
+	body = strings.ReplaceAll(body, "<br />", "<br/>")
 	body = transformTaskItems(body)
 	return body
 }
